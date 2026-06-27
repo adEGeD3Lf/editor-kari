@@ -1,0 +1,25 @@
+# 依存関係・ビルド成果物
+node_modules/
+dist/
+editor.bundle.js
+
+# 実行時に生成される個人データ（お気に入り・設定・ウィンドウ位置など）
+app-settings.json
+tmp app-settings.json
+boxes.json
+boxes.*.json
+profiles.json
+window-state*.json
+
+# ショートカット（PC固有のパスを含む）
+*.lnk
+
+# バックアップ・作業メモ
+*.BAK
+HANDOFF.md
+
+# エディタ／ツール
+.claude/
+.vscode/
+.DS_Store
+Thumbs.db

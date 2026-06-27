@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>エディタ（仮）</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px; background: #b8b4ac; color: #1a1a18; display: flex; flex-direction: column; }
+
+    .layout { flex: 1; min-height: 0; display: flex; }
+
+    /* 左ペイン */
+    .pane-boxes { width: 140px; min-width: 80px; background: #ccc8c0; display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0; }
+    .left-tabs { display: flex; border-bottom: 1px solid #b0aca4; flex-shrink: 0; }
+    .left-tab { flex: 1; padding: 7px 4px; font-size: 11px; text-align: center; cursor: pointer; color: #888; border-bottom: 2px solid transparent; background: #c4c0b8; }
+    .left-tab.active { color: #1a1a18; border-bottom-color: #1a1a18; font-weight: 500; background: #ccc8c0; }
+    .left-tab:hover:not(.active) { color: #333; }
+    .left-tab-content { display: none; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; }
+    .left-tab-content.active { display: flex; }
+    .boxes-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 0; }
+    .box-item { padding: 3px 10px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+    .box-item:hover { background: #bfbbb4; }
+    .box-item.active { background: #b8b4ac; }
+    .box-item.drop-target, .tree-item.drop-target { background: #378ADD33; outline: 1.5px dashed #378ADD; outline-offset: -2px; }
+    .box-item.drag-over-top    { border-top: 2px solid #378ADD; }
+    .box-item.drag-over-bottom { border-bottom: 2px solid #378ADD; }
+    .box-icon { font-size: var(--left-font-size, 12px); flex-shrink: 0; }
+    .box-name { flex: 1; font-size: var(--left-font-size, 12px); line-height: var(--left-line-height, 1.5); color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .boxes-footer { padding: 8px; border-top: 1px solid #b0aca4; flex-shrink: 0; }
+    .btn-add-box { width: 100%; padding: 6px 8px; background: #d4d0c8; border: 1px solid #b0aca4; border-radius: 5px; font-size: 11px; color: #555; cursor: pointer; }
+    .btn-add-box:hover { background: #c4c0b8; }
+    .boxes-empty { padding: 12px 10px; font-size: 11px; color: #aaa; line-height: 1.6; }
+    .tree-header { padding: 6px 10px; display: flex; align-items: center; gap: 6px; border-bottom: 1px solid #b0aca4; flex-shrink: 0; }
+    .tree-root-name { font-size: 11px; color: #666; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .btn-tree-select { background: none; border: none; cursor: pointer; color: #888; font-size: 13px; padding: 0; }
+    .btn-tree-select:hover { color: #333; }
+    .tree-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0; }
+    .tree-item { padding: 3px 10px; cursor: pointer; font-size: var(--left-font-size, 12px); line-height: var(--left-line-height, 1.5); color: #333; display: flex; align-items: center; gap: 4px; }
+    .tree-item:hover { background: #bfbbb4; }
+    .tree-item.active { background: #b8b4ac; font-weight: 500; }
+    .tree-item.is-dir { color: #444; }
+    .tree-toggle { flex-shrink: 0; font-size: 10px; color: #999; width: 12px; text-align: center; }
+    .tree-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tree-children { padding-left: 14px; }
+    .tree-empty { padding: 12px 10px; font-size: 11px; color: #aaa; }
+
+    /* リサイズ */
+    .resize-handle { width: 4px; background: transparent; cursor: col-resize; flex-shrink: 0; transition: background 0.15s; }
+    .resize-handle:hover, .resize-handle.dragging { background: #378ADD66; }
+
+    /* 中ペイン */
+    .pane-notes { min-width: 120px; border-right: 1px solid #b0aca4; background: #c8c4bc; display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0; }
+    .notes-header { border-bottom: 1px solid #b0aca4; flex-shrink: 0; }
+    .notes-sort-tabs { display: flex; }
+    .sort-tab { flex: 1; padding: 6px 4px; font-size: 11px; text-align: center; cursor: pointer; color: #888; border-bottom: 2px solid transparent; }
+    .sort-tab.active { color: #1a1a18; border-bottom-color: #1a1a18; font-weight: 500; }
+    .sort-tab:hover:not(.active) { color: #333; }
+    .notes-actions { padding: 4px 8px; border-bottom: 1px solid #b0aca4; display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+    .notes-box-name { font-size: 11px; font-weight: 600; color: #777; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .btn-new-note { background: none; border: none; cursor: pointer; color: #888; font-size: 16px; line-height: 1; padding: 0; flex-shrink: 0; }
+    .btn-new-note:hover { color: #333; }
+    .notes-list { flex: 1; min-height: 0; overflow-y: auto; }
+    .note-item { padding: 2px 12px; cursor: pointer; font-size: 13px; color: #333; display: flex; align-items: center; gap: 6px; user-select: none; }
+    .note-item:hover { background: #bfbbb4; }
+    .note-item.selected { background: #aebcc9; }
+    .note-item.active { background: #b4b0a8; font-weight: 500; }
+    .note-item.selected.active { background: #93a7bd; }
+    .note-item.is-new { color: #888; font-style: italic; }
+    .note-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* アイコン枠を固定サイズにして、絵文字プレースホルダ→実アイコン画像に切り替わっても
+       行の高さ（行間）が変わらないようにする。画像読み込み時に行間が広がるのを防ぐ。 */
+    .note-icon { display: inline-block; width: 1.15em; height: 1.15em; line-height: 1.15em;
+      vertical-align: middle; text-align: center; overflow: hidden; flex-shrink: 0; margin-right: 2px; }
+    .note-icon img { width: 1.15em !important; height: 1.15em !important; margin: 0 !important; vertical-align: top !important; }
+    .note-item.drag-over-top    { border-top: 2px solid #378ADD; }
+    .note-item.drag-over-bottom { border-bottom: 2px solid #378ADD; }
+    .note-item.drop-target { background: #378ADD33; outline: 1.5px dashed #378ADD; outline-offset: -2px; }
+    .note-item.note-folder { color: #555; }
+    .notes-empty { padding: 16px 12px; font-size: 12px; color: #aaa; }
+    .notes-breadcrumb { padding: 4px 8px; border-bottom: 1px solid #b0aca4; font-size: 11px; color: #777; max-height: 30vh; overflow: auto; flex-shrink: 0; }
+    .bc-line { display: flex; align-items: center; white-space: nowrap; line-height: 1.5; }
+    .bc-pre { color: #aaa; margin-right: 2px; flex-shrink: 0; }
+    .bc-item { cursor: pointer; padding: 1px 3px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; }
+    .bc-item:not(.current):hover { background: #bfbbb4; color: #333; text-decoration: underline; }
+    .bc-item.current { color: #1a1a18; font-weight: 600; cursor: default; }
+
+    /* 右ペイン：エディタ */
+    .pane-editor { flex: 1; min-width: 0; min-height: 0; background: #b8b4ac; display: flex; flex-direction: column; overflow: hidden; }
+    .editor-placeholder { flex: 1; display: flex; align-items: center; justify-content: center; color: #999; font-size: 13px; }
+    .cm-editor-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .cm-editor-wrap .cm-editor { flex: 1; min-height: 0; height: 100%; }
+    .cm-editor-wrap.first-line-faint .cm-content > .cm-line:first-of-type { color: var(--faint-col, #888) !important; }
+    .cm-editor-wrap .cm-scroller { flex: 1; min-height: 0; overflow: auto !important; }
+    .save-status { padding: 4px 16px; font-size: 11px; color: #999; border-top: 1px solid #a8a49c; flex-shrink: 0; text-align: right; display: flex; justify-content: space-between; align-items: center; }
+    .file-name-display { font-size: 11px; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .search-mode-tabs { display: flex; border-bottom: 1px solid #c8c4bc; margin-bottom: 10px; padding-bottom: 2px; align-items: center; }
+    .search-mode-tab { flex: 1; text-align: center; padding: 4px; font-size: 11px; cursor: pointer; color: #888; border-bottom: 2px solid transparent; font-weight: 500; }
+    .search-mode-tab.active { color: #378ADD; border-bottom-color: #378ADD; font-weight: bold; }
+
+    /* モーダル */
+    .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4); z-index: 100; align-items: center; justify-content: center; }
+    .modal-overlay.open { display: flex; }
+    .modal { background: #f0eeea; border-radius: 10px; width: 520px; max-height: 85vh; display: flex; flex-direction: column; box-shadow: 0 8px 32px rgba(0,0,0,0.2); }
+    .modal-header { padding: 16px 20px; border-bottom: 1px solid #d8d4cc; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+    .modal-title { font-size: 15px; font-weight: 600; }
+    .modal-close { background: none; border: none; cursor: pointer; font-size: 18px; color: #aaa; line-height: 1; }
+    .modal-close:hover { color: #333; }
+    .modal-body { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 20px; }
+    .modal-footer { padding: 12px 20px; border-top: 1px solid #d8d4cc; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+    .modal-footer-right { display: flex; gap: 8px; }
+    .btn { padding: 7px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid #c8c4bc; background: #e4e0d8; color: #1a1a18; }
+    .btn:hover { background: #d8d4cc; }
+    .btn-primary { background: #3a3830; color: #fff; border-color: #3a3830; }
+    .btn-primary:hover { background: #555; }
+    .btn-secondary { background: #c8c4bc; color: #444; border-color: #b8b4ac; font-size: 12px; padding: 5px 12px; }
+    .btn-secondary:hover { background: #b8b4ac; }
+    .section-label { font-size: 11px; font-weight: 600; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
+    .section-desc { font-size: 12px; color: #888; margin-bottom: 10px; }
+    .rules-list-modal { display: flex; flex-direction: column; gap: 6px; }
+    .rule-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #e8e4dc; border-radius: 6px; cursor: grab; }
+    .rule-row.drag-over { border: 1.5px dashed #378ADD; }
+    .rule-row.drag-over-top    { box-shadow: 0 -2px 0 0 #378ADD; }
+    .rule-row.drag-over-bottom { box-shadow: 0 2px 0 0 #378ADD; }
+    .rule-drag { color: #bbb; font-size: 14px; flex-shrink: 0; user-select: none; }
+    .rule-color { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #c8c4bc; cursor: pointer; padding: 0; flex-shrink: 0; }
+    .rule-pattern { flex: 1; padding: 5px 8px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 12px; font-family: monospace; background: #f0eeea; }
+    .rule-delete { background: none; border: 1px solid #d8c4c0; cursor: pointer; color: #b06a66; font-size: 11px; flex-shrink: 0; border-radius: 4px; padding: 3px 8px; white-space: nowrap; }
+    .rule-delete:hover { background: #e24b4a; color: #fff; border-color: #e24b4a; }
+    .rule-colormode { flex-shrink: 0; padding: 4px 4px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 11px; background: #f0eeea; }
+    .rule-syscolor { flex-shrink: 0; max-width: 110px; padding: 4px 4px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 11px; background: #f0eeea; }
+    .rule-bold { flex-shrink: 0; display: flex; align-items: center; gap: 2px; font-size: 11px; color: #555; cursor: pointer; user-select: none; }
+    .rule-row-hl { flex-wrap: wrap; }
+    .rule-row-hl .rule-pattern { flex: 1 1 100%; }
+    .rule-colorctl { display: flex; align-items: center; gap: 4px; background: #f3f0ea; border: 1px solid #d8d4cc; border-radius: 5px; padding: 3px 6px; }
+    .rule-ctl-label { font-size: 11px; color: #777; flex-shrink: 0; }
+    .btn-add-rule { padding: 7px 12px; background: none; border: 1px dashed #c8c4bc; border-radius: 6px; font-size: 12px; color: #888; cursor: pointer; text-align: center; width: 100%; margin-top: 8px; }
+    .btn-add-rule:hover { background: #e4e0d8; }
+    .appearance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field-group { display: flex; flex-direction: column; gap: 6px; }
+    .field-label { font-size: 12px; color: #555; }
+    .field-input { padding: 6px 10px; border: 1px solid #c8c4bc; border-radius: 5px; font-size: 13px; background: #f0eeea; }
+    .color-input { width: 100%; height: 36px; padding: 2px 4px; border: 1px solid #c8c4bc; border-radius: 5px; cursor: pointer; }
+    .preview-box { padding: 12px 16px; border-radius: 6px; border: 1px solid #c8c4bc; font-size: 14px; line-height: 1.8; }
+    .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .cat-row { display: flex; align-items: center; gap: 6px; padding: 7px 10px; background: #e8e4dc; border-radius: 6px; flex-wrap: wrap; }
+    .cat-name { width: 80px; padding: 5px 8px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 12px; background: #f0eeea; }
+    .cat-font { flex: 1; min-width: 110px; padding: 5px 6px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 12px; background: #f0eeea; }
+    .cat-color { width: 26px; height: 26px; border-radius: 50%; border: 1px solid #c8c4bc; cursor: pointer; padding: 0; flex-shrink: 0; }
+    .cat-toggle { font-size: 11px; color: #555; display: flex; align-items: center; gap: 2px; cursor: pointer; user-select: none; }
+    .cat-preview { width: 46px; font-size: 13px; text-align: center; overflow: hidden; white-space: nowrap; }
+    .cat-delete { background: none; border: none; cursor: pointer; color: #ccc; font-size: 14px; flex-shrink: 0; }
+    .cat-delete:hover { color: #e24b4a; }
+    .wrap-row { display: flex; align-items: center; gap: 6px; padding: 7px 10px; background: #e8e4dc; border-radius: 6px; }
+    .wrap-key { width: 110px; padding: 5px 8px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 12px; background: #f0eeea; text-align: center; cursor: pointer; }
+    .wrap-sym { width: 52px; padding: 5px 8px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 13px; background: #f0eeea; text-align: center; font-family: monospace; }
+    .wrap-arrow { color: #999; font-size: 12px; }
+    .wrap-delete { background: none; border: none; cursor: pointer; color: #ccc; font-size: 14px; margin-left: auto; }
+    .wrap-delete:hover { color: #e24b4a; }
+    /* 設定画面（アプリ設定モーダル）の文字は真っ黒にして読みやすくする。
+       削除ボタンの赤・プライマリボタンの白・色見本などの機能的な色はそのまま残す。 */
+    #modal-app-settings .modal-title,
+    #modal-app-settings .section-label,
+    #modal-app-settings .section-desc,
+    #modal-app-settings .field-label,
+    #modal-app-settings .field-input,
+    #modal-app-settings .cat-toggle,
+    #modal-app-settings .rule-bold,
+    #modal-app-settings .rule-ctl-label,
+    #modal-app-settings .btn-add-rule,
+    #modal-app-settings .search-mode-tab:not(.active) { color: #000; }
+    /* エディタ本文の領域（検索バーを出すと縮んで重ならない） */
+    #editor-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    /* エディタ内検索バー（エディタ下部。本文に重ねず、旧ステータスバーの位置に出す） */
+    #editor-search-box { display: none; flex-shrink: 0; background: #e8e4dc; border-top: 1px solid #a8a49c;
+      padding: 5px 10px; gap: 6px; align-items: center; }
+    #editor-search-box.open { display: flex; }
+    #editor-search-input { padding: 4px 8px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 13px; width: 160px; background: #fff; color: #000; }
+    #editor-search-info { font-size: 11px; color: #555; min-width: 46px; text-align: center; white-space: nowrap; }
+    #editor-search-box button { border: 1px solid #c8c4bc; background: #e4e0d8; color: #1a1a18; border-radius: 4px; cursor: pointer; font-size: 12px; padding: 3px 7px; }
+    #editor-search-box button:hover { background: #d8d4cc; }
+    #editor-search-regex-label { font-size: 11px; color: #555; display: flex; align-items: center; gap: 3px; cursor: pointer; white-space: nowrap; user-select: none; }
+    #editor-search-regex-label input { margin: 0; cursor: pointer; }
+    #editor-search-all { font-size: 11px !important; }
+    #editor-search-close { border: none !important; background: none !important; color: #888 !important; font-size: 14px !important; }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <!-- 左ペイン -->
+  <div class="pane-boxes" id="pane-boxes">
+    <div class="left-tabs">
+      <div class="left-tab active" data-ltab="favorites">お気に入り</div>
+      <div class="left-tab" data-ltab="tree">フォルダ</div>
+    </div>
+    <div class="left-tab-content active" id="ltab-favorites">
+      <div class="boxes-list" id="boxes-list"></div>
+      <div class="boxes-footer">
+        <button class="btn-add-box" id="btn-add-box">お気に入りを追加</button>
+      </div>
+    </div>
+    <div class="left-tab-content" id="ltab-tree">
+      <div class="tree-header">
+        <span class="tree-root-name" id="tree-root-name">未選択</span>
+        <button class="btn-tree-select" id="btn-tree-select" title="フォルダを選択">📂</button>
+      </div>
+      <div class="tree-wrap" id="tree-wrap">
+        <div class="tree-empty">フォルダを選択してください</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="resize-handle" id="resize-handle-left"></div>
+
+  <!-- 中ペイン -->
+  <div class="pane-notes" id="pane-notes">
+    <div class="notes-header">
+      <div class="notes-sort-tabs">
+        <div class="sort-tab active" data-sort="mtime">更新順</div>
+        <div class="sort-tab" data-sort="name">名前順</div>
+        <div class="sort-tab" data-sort="custom">自由</div>
+      </div>
+    </div>
+    <div class="notes-actions">
+      <span class="notes-box-name" id="notes-box-name">箱を選んでください</span>
+      <button class="btn-new-note" id="btn-new-note" title="新規ファイル" style="display:none">＋</button>
+    </div>
+    <div class="notes-breadcrumb" id="notes-breadcrumb" style="display:none"></div>
+    <div class="notes-list" id="notes-list"><div class="notes-empty">箱を選んでください</div></div>
+  </div>
+
+  <div class="resize-handle" id="resize-handle"></div>
+
+  <!-- 右ペイン：エディタ -->
+  <div class="pane-editor" id="pane-editor">
+    <div id="editor-content">
+      <div class="editor-placeholder">ファイルを選んでください</div>
+    </div>
+    <!-- エディタ内検索バー（Ctrl+F。下部に表示してエディタ本文に重ならない） -->
+    <div id="editor-search-box">
+      <input id="editor-search-input" type="text" placeholder="検索">
+      <label id="editor-search-regex-label" title="正規表現で検索する"><input id="editor-search-regex" type="checkbox">正規表現</label>
+      <span id="editor-search-info"></span>
+      <button id="editor-search-prev" title="前へ (Shift+Enter)">▲</button>
+      <button id="editor-search-next" title="次へ (Enter)">▼</button>
+      <button id="editor-search-all">フォルダ内一括検索</button>
+      <button id="editor-search-close" title="閉じる (Esc)">✕</button>
+    </div>
+  </div>
+</div>
+
+<!-- 箱の設定モーダル (統合版) -->
+<div class="modal-overlay" id="modal-box-config">
+  <div class="modal">
+    <div class="modal-header" style="flex-direction: column; align-items: stretch; gap: 8px; padding-bottom: 8px;">
+      <div style="display: flex; align-items: center; justify-content: space-between;">
+        <span class="modal-title" id="box-config-modal-title">箱の設定</span>
+        <button class="modal-close" id="btn-close-box-config">✕</button>
+      </div>
+      <div class="search-mode-tabs" style="margin-bottom: 0;">
+        <div class="search-mode-tab active" id="tab-btn-appearance" data-cfgtab="appearance">外観設定</div>
+        <div class="search-mode-tab" id="tab-btn-rules" data-cfgtab="rules">ルール設定</div>
+      </div>
+    </div>
+    
+    <div class="modal-body" style="padding-top: 10px;">
+      <!-- 外観設定タブコンテンツ -->
+      <div id="cfgtab-content-appearance" class="cfgtab-content">
+        <div class="appearance-grid">
+          <div class="field-group">
+            <label class="field-label">背景色</label>
+            <input type="color" class="color-input" id="ap-bg" value="#b8b4ac">
+          </div>
+          <div class="field-group">
+            <label class="field-label">文字色</label>
+            <input type="color" class="color-input" id="ap-color" value="#1a1a18">
+          </div>
+          <div class="field-group">
+            <label class="field-label">選択範囲の背景色</label>
+            <input type="color" class="color-input" id="ap-selbg" value="#378ADD">
+          </div>
+          <div class="field-group">
+            <label class="field-label">選択範囲の文字色</label>
+            <input type="color" class="color-input" id="ap-selcolor" value="#ffffff">
+          </div>
+          <div class="field-group" style="grid-column:1/-1">
+            <label class="field-label">フォント</label>
+            <select class="field-input" id="ap-font"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">フォントサイズ</label>
+            <select class="field-input" id="ap-size">
+              <option value="12px">12px</option>
+              <option value="13px">13px</option>
+              <option value="14px" selected>14px</option>
+              <option value="15px">15px</option>
+              <option value="16px">16px</option>
+              <option value="18px">18px</option>
+              <option value="20px">20px</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">行間</label>
+            <select class="field-input" id="ap-lh">
+              <option value="1.1">1.1</option>
+              <option value="1.2">1.2</option>
+              <option value="1.3">1.3</option>
+              <option value="1.4">1.4</option>
+              <option value="1.5">1.5</option>
+              <option value="1.6">1.6</option>
+              <option value="1.7">1.7</option>
+              <option value="1.8" selected>1.8</option>
+              <option value="1.9">1.9</option>
+              <option value="2.0">2.0</option>
+              <option value="2.1">2.1</option>
+              <option value="2.2">2.2</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top: 15px;">
+          <div class="section-label" style="margin-bottom:8px">プレビュー</div>
+          <div class="preview-box" id="ap-preview">サンプルテキストです。<br>日本語と English が混在しています。</div>
+        </div>
+      </div>
+      
+      <!-- ルール設定タブコンテンツ -->
+      <div id="cfgtab-content-rules" class="cfgtab-content" style="display:none; flex-direction:column; gap:15px;">
+        <div>
+          <div class="section-label">区切り線ルール</div>
+          <p class="section-desc">行頭にマッチした行の直前に区切り線が入ります。上の方が優先度が高いです。</p>
+          <div class="rules-list-modal" id="block-rules-list"></div>
+          <button class="btn-add-rule" id="btn-add-block-rule">＋ ルールを追加</button>
+        </div>
+        <div>
+          <div class="section-label">ハイライトルール</div>
+          <p class="section-desc">マッチした文字列に背景色をつけます。上の方が優先度が高いです。</p>
+          <div class="rules-list-modal" id="hl-rules-list"></div>
+          <button class="btn-add-rule" id="btn-add-hl-rule">＋ ルールを追加</button>
+        </div>
+      </div>
+    </div>
+    
+    <div class="modal-footer">
+      <button class="btn btn-secondary" id="btn-import-default-config">デフォルトからインポート</button>
+      <div class="modal-footer-right">
+        <button class="btn" id="btn-cancel-box-config">キャンセル</button>
+        <button class="btn btn-primary" id="btn-save-box-config">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- アプリ設定モーダル -->
+<div class="modal-overlay" id="modal-app-settings">
+  <div class="modal">
+    <div class="modal-header" style="flex-direction: column; align-items: stretch; gap: 8px; padding-bottom: 8px;">
+      <div style="display: flex; align-items: center; justify-content: space-between;">
+        <span class="modal-title">アプリ設定</span>
+        <button class="modal-close" id="btn-close-app-settings">✕</button>
+      </div>
+      <div class="search-mode-tabs" style="margin-bottom: 0;">
+        <div class="search-mode-tab active" data-apptab="list">ファイル一覧の設定</div>
+        <div class="search-mode-tab" data-apptab="appearance">エディタの外観設定</div>
+        <div class="search-mode-tab" data-apptab="rules">エディタのルール設定</div>
+      </div>
+    </div>
+    <div class="modal-body" style="padding-top: 10px;">
+
+      <!-- ファイル一覧の設定タブ -->
+      <div class="apptab-content" id="apptab-content-list">
+        <div>
+          <div class="section-label">文字色</div>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label">左・中ペインの文字色</label>
+              <input type="color" class="color-input" id="setting-notes-color" value="#333333">
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:15px;">
+          <div class="section-label">左ペイン（お気に入り/フォルダ）</div>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label">フォントサイズ</label>
+              <select class="field-input" id="setting-left-fontsize">
+                <option value="10px">10px</option>
+                <option value="11px">11px</option>
+                <option value="12px" selected>12px</option>
+                <option value="13px">13px</option>
+                <option value="14px">14px</option>
+                <option value="15px">15px</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label">行の高さ</label>
+              <select class="field-input" id="setting-left-lineheight">
+                <option value="0.8">0.8</option>
+                <option value="0.9">0.9</option>
+                <option value="1.0">1.0</option>
+                <option value="1.1">1.1</option>
+                <option value="1.2">1.2</option>
+                <option value="1.3">1.3</option>
+                <option value="1.4">1.4</option>
+                <option value="1.5" selected>1.5</option>
+                <option value="1.6">1.6</option>
+                <option value="1.8">1.8</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:15px;">
+          <div class="section-label">中ペイン（ファイル一覧）</div>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label">フォントサイズ</label>
+              <select class="field-input" id="setting-notes-fontsize">
+                <option value="11px">11px</option>
+                <option value="12px">12px</option>
+                <option value="13px" selected>13px</option>
+                <option value="14px">14px</option>
+                <option value="15px">15px</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label">行の高さ</label>
+              <select class="field-input" id="setting-notes-lineheight">
+                <option value="0.8">0.8</option>
+                <option value="0.9">0.9</option>
+                <option value="1.0">1.0</option>
+                <option value="1.1">1.1</option>
+                <option value="1.2">1.2</option>
+                <option value="1.3">1.3</option>
+                <option value="1.4">1.4</option>
+                <option value="1.5" selected>1.5</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:15px;">
+          <div class="section-label">ペインの背景色</div>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label">左ペイン（お気に入り/フォルダ）</label>
+              <input type="color" class="color-input" id="setting-left-pane-bg" value="#ccc8c0">
+            </div>
+            <div class="field-group">
+              <label class="field-label">中ペイン（ファイル一覧）</label>
+              <input type="color" class="color-input" id="setting-notes-pane-bg" value="#c8c4bc">
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:15px;">
+          <div class="section-label">分類とフォント</div>
+          <p class="section-desc">中ペインのファイル名に適用する分類です。ファイルを右クリックして割り当てます。先頭の分類が「標準（未割り当て）」になります。</p>
+          <div class="rules-list-modal" id="categories-list"></div>
+          <button class="btn-add-rule" id="btn-add-category">＋ 分類を追加</button>
+        </div>
+      </div>
+
+      <!-- エディタの外観設定タブ（デフォルト） -->
+      <div class="apptab-content" id="apptab-content-appearance" style="display:none;">
+        <p class="section-desc">新しく開くフォルダや、個別設定をしていないフォルダの既定の外観です。</p>
+        <div class="appearance-grid">
+          <div class="field-group">
+            <label class="field-label">背景色</label>
+            <input type="color" class="color-input" id="def-bg" value="#b8b4ac">
+          </div>
+          <div class="field-group">
+            <label class="field-label">文字色</label>
+            <input type="color" class="color-input" id="def-color" value="#1a1a18">
+          </div>
+          <div class="field-group">
+            <label class="field-label">選択範囲の背景色</label>
+            <input type="color" class="color-input" id="def-selbg" value="#378ADD">
+          </div>
+          <div class="field-group">
+            <label class="field-label">選択範囲の文字色</label>
+            <input type="color" class="color-input" id="def-selcolor" value="#ffffff">
+          </div>
+          <div class="field-group">
+            <label class="field-label">検索ヒットの背景色</label>
+            <input type="color" class="color-input" id="def-searchbg" value="#ffd54a">
+          </div>
+          <div class="field-group">
+            <label class="field-label">検索ヒットの文字色</label>
+            <input type="color" class="color-input" id="def-searchcolor" value="#1a1a18">
+          </div>
+          <div class="field-group" style="grid-column:1/-1">
+            <label class="field-label">フォント</label>
+            <select class="field-input" id="def-font"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">フォントサイズ</label>
+            <select class="field-input" id="def-size">
+              <option value="12px">12px</option>
+              <option value="13px">13px</option>
+              <option value="14px" selected>14px</option>
+              <option value="15px">15px</option>
+              <option value="16px">16px</option>
+              <option value="18px">18px</option>
+              <option value="20px">20px</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">行間</label>
+            <select class="field-input" id="def-lh">
+              <option value="1.1">1.1</option>
+              <option value="1.2">1.2</option>
+              <option value="1.3">1.3</option>
+              <option value="1.4">1.4</option>
+              <option value="1.5">1.5</option>
+              <option value="1.6">1.6</option>
+              <option value="1.7">1.7</option>
+              <option value="1.8" selected>1.8</option>
+              <option value="1.9">1.9</option>
+              <option value="2.0">2.0</option>
+              <option value="2.1">2.1</option>
+              <option value="2.2">2.2</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top: 15px;">
+          <div class="section-label" style="margin-bottom:8px">プレビュー</div>
+          <div class="preview-box" id="def-preview">サンプルテキストです。<br>日本語と English が混在しています。</div>
+        </div>
+        <div style="margin-top: 15px;">
+          <div class="section-label">編集記号</div>
+          <label class="field-label" style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+            <input type="checkbox" id="setting-show-editchars" checked>
+            編集記号（改行・タブ・半角スペース）を表示する
+          </label>
+        </div>
+        <div style="margin-top: 15px;">
+          <div class="section-label">選択範囲から文字を削除するショートカット</div>
+          <p class="section-desc">テキストを選択してショートカットキーを押すと、正規表現にマッチする文字を削除します（例：<code>\[|\]|\+|=</code>）。</p>
+          <div class="rules-list-modal" id="delete-shortcuts-list"></div>
+          <button class="btn-add-rule" id="btn-add-delete-shortcut">＋ ショートカットを追加</button>
+        </div>
+        <div style="margin-top: 15px;">
+          <div class="section-label">クイック検索</div>
+          <p class="section-desc">選択したテキストを、検索バーを出さずにその場でファイル内検索するショートカットです（正規表現は使いません）。F3／Shift+F3 で次／前のヒットに移動できます。</p>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label">クイック検索キー</label>
+              <input type="text" class="field-input" id="setting-search-key" readonly placeholder="キーを押す">
+            </div>
+          </div>
+        </div>
+        <div style="margin-top: 15px;">
+          <div class="section-label">エディタの2分割</div>
+          <p class="section-desc">同じファイルを上下2画面で編集します。分割切替と、上下画面のカーソル移動のキーを設定できます。</p>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label">分割の切替</label>
+              <input type="text" class="field-input" id="setting-split-toggle-key" readonly placeholder="キーを押す">
+            </div>
+            <div class="field-group">
+              <label class="field-label">上下画面の移動</label>
+              <input type="text" class="field-input" id="setting-split-move-key" readonly placeholder="キーを押す">
+            </div>
+          </div>
+        </div>
+        <div style="margin-top: 15px;">
+          <div class="section-label">マウスホイールのスクロール速度</div>
+          <div class="settings-grid">
+            <div class="field-group">
+              <label class="field-label">1ノッチで動かす行数</label>
+              <select class="field-input" id="setting-scroll-lines">
+                <option value="">ブラウザ標準</option>
+                <option value="1">1行</option>
+                <option value="2">2行</option>
+                <option value="3">3行</option>
+                <option value="4">4行</option>
+                <option value="5">5行</option>
+                <option value="6">6行</option>
+                <option value="8">8行</option>
+                <option value="10">10行</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- エディタのルール設定タブ（デフォルト） -->
+      <div class="apptab-content" id="apptab-content-rules" style="display:none; flex-direction:column; gap:15px;">
+        <div>
+          <div class="section-label">区切り線ルール</div>
+          <p class="section-desc">行頭にマッチした行の直前に区切り線が入ります。上の方が優先度が高いです。</p>
+          <div class="rules-list-modal" id="def-block-rules-list"></div>
+          <button class="btn-add-rule" id="btn-add-def-block-rule">＋ ルールを追加</button>
+        </div>
+        <div>
+          <div class="section-label">ハイライトルール</div>
+          <p class="section-desc">マッチした文字列に背景色をつけます。上の方が優先度が高いです。</p>
+          <div class="rules-list-modal" id="def-hl-rules-list"></div>
+          <button class="btn-add-rule" id="btn-add-def-hl-rule">＋ ルールを追加</button>
+        </div>
+        <div>
+          <div class="section-label">選択範囲を記号で囲むショートカット</div>
+          <p class="section-desc">テキストを選択してショートカットキーを押すと、前後に記号を挿入します。</p>
+          <div class="rules-list-modal" id="wrap-shortcuts-list"></div>
+          <button class="btn-add-rule" id="btn-add-wrap-shortcut">＋ ショートカットを追加</button>
+        </div>
+      </div>
+
+
+    </div>
+    <div class="modal-footer">
+      <div></div>
+      <div class="modal-footer-right">
+        <button class="btn" id="btn-cancel-app-settings">キャンセル</button>
+        <button class="btn btn-primary" id="btn-save-app-settings">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 入力モーダル（名前の変更・フォルダ作成） -->
+<div class="modal-overlay" id="modal-input">
+  <div class="modal" style="width: 380px;">
+    <div class="modal-header">
+      <span class="modal-title" id="input-modal-title">入力</span>
+      <button class="modal-close" id="btn-close-input">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-group">
+        <label class="field-label" id="input-modal-label">名前</label>
+        <input type="text" class="field-input" id="input-modal-field">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <div></div>
+      <div class="modal-footer-right">
+        <button class="btn" id="btn-cancel-input">キャンセル</button>
+        <button class="btn btn-primary" id="btn-ok-input">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 確認モーダル（削除などの Yes/No。ブロッキングの confirm はフォーカスを奪うため使わない） -->
+<div class="modal-overlay" id="modal-confirm">
+  <div class="modal" style="width: 380px;">
+    <div class="modal-header">
+      <span class="modal-title" id="confirm-modal-title">確認</span>
+      <button class="modal-close" id="btn-close-confirm">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="confirm-modal-message" style="font-size:13px; line-height:1.6;"></div>
+    </div>
+    <div class="modal-footer">
+      <div></div>
+      <div class="modal-footer-right">
+        <button class="btn" id="btn-cancel-confirm">キャンセル</button>
+        <button class="btn btn-primary" id="btn-ok-confirm">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="editor.bundle.js"></script>
+<script src="renderer.js"></script>
+</body>
+</html>

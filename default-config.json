@@ -1,0 +1,94 @@
+{
+  "blockRules": [
+    {
+      "pattern": "^# ",
+      "flags": "m",
+      "color": "#8a8078"
+    }
+  ],
+  "hlRules": [
+    {
+      "pattern": "\\[|\\]|=|\\+|:|_|\\^",
+      "flags": "g",
+      "bg": "#bc9a9a",
+      "bgType": "custom",
+      "fg": "",
+      "fgType": "custom",
+      "bold": false
+    },
+    {
+      "pattern": "\\[\\[.+?\\]\\]|{.+?}",
+      "flags": "gi",
+      "bg": "#e24b4a",
+      "bgType": "custom",
+      "fg": "",
+      "fgType": "custom",
+      "bold": false
+    },
+    {
+      "pattern": "\\[.+?\\]",
+      "flags": "g",
+      "bg": "#8bd68a",
+      "bgType": "custom",
+      "fg": "",
+      "fgType": "custom",
+      "bold": false
+    },
+    {
+      "pattern": "\\+.+?\\+",
+      "flags": "g",
+      "bg": "#de7c7c",
+      "bgType": "custom",
+      "fg": "",
+      "fgType": "custom",
+      "bold": false
+    },
+    {
+      "pattern": "\\:.+?\\:",
+      "flags": "g",
+      "bg": "#dd8f36",
+      "bgType": "custom",
+      "fg": "",
+      "fgType": "custom",
+      "bold": false
+    },
+    {
+      "pattern": "\\=.+?\\=",
+      "flags": "g",
+      "bg": "#96dbe4",
+      "bgType": "custom",
+      "fg": "",
+      "fgType": "custom",
+      "bold": false
+    },
+    {
+      "pattern": "^\\t*\\..*|^#+ .*",
+      "flags": "g",
+      "bg": "",
+      "bgType": "custom",
+      "fg": "#800040",
+      "fgType": "custom",
+      "bold": true
+    },
+    {
+      "pattern": "",
+      "flags": "g",
+      "bg": "#ffd54a",
+      "bgType": "custom",
+      "fg": "",
+      "fgType": "custom",
+      "bold": false
+    }
+  ],
+  "appearance": {
+    "bg": "#c0c0c0",
+    "color": "#000000",
+    "selBg": "#000000",
+    "selColor": "#ededed",
+    "searchBg": "#ffd54a",
+    "searchColor": "#1a1a18",
+    "font": "HackGen",
+    "size": "13px",
+    "lh": "1.4"
+  }
+}

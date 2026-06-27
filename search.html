@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>検索</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px;
+      background: #f0eeea; color: #1a1a18; display: flex; flex-direction: column; padding: 10px 12px;
+    }
+    .search-mode-tabs { display: flex; border-bottom: 1px solid #c8c4bc; margin-bottom: 10px; padding-bottom: 2px; align-items: center; flex-shrink: 0; }
+    .search-mode-tab { flex: 1; text-align: center; padding: 4px; font-size: 12px; cursor: pointer; color: #888; border-bottom: 2px solid transparent; font-weight: 500; }
+    .search-mode-tab.active { color: #378ADD; border-bottom-color: #378ADD; font-weight: bold; }
+    .search-row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-shrink: 0; }
+    .search-row input[type="text"] { flex: 1; padding: 5px 8px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 13px; background: #fff; outline: none; }
+    .search-row input[type="text"]:focus { border-color: #888; }
+    .search-btn { padding: 5px 10px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 12px; cursor: pointer; background: #e4e0d8; color: #333; white-space: nowrap; }
+    .search-btn:hover { background: #d8d4cc; }
+    .search-result-info { font-size: 11px; color: #888; padding: 2px 0; flex-shrink: 0; }
+    .search-notes-results { flex: 1; min-height: 0; margin-top: 8px; border-top: 1px solid #d8d4cc; padding-top: 8px; overflow-y: auto; display: none; }
+    .search-note-item { padding: 4px 6px; cursor: pointer; border-radius: 4px; font-size: 12px; }
+    .search-note-item:hover { background: #e4e0d8; }
+    .search-note-name { font-weight: 600; color: #333; font-size: 12px; margin-bottom: 2px; }
+    .search-note-preview { font-size: 11px; color: #666; font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .search-note-preview mark { background: #ffeb3b; color: #000; font-weight: bold; padding: 0 2px; border-radius: 2px; }
+    .empty { padding: 8px; font-size: 12px; color: #aaa; }
+    .subfolders-row { display: none; align-items: center; gap: 6px; margin-bottom: 8px; flex-shrink: 0; }
+    .subfolders-row label { font-size: 11px; color: #555; cursor: pointer; user-select: none; }
+    .subfolders-row input { width: auto; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="search-mode-tabs">
+    <div class="search-mode-tab active" data-smode="file">ファイル内検索</div>
+    <div class="search-mode-tab" data-smode="all">フォルダ内一括検索</div>
+  </div>
+  <div class="search-row">
+    <input type="text" id="search-main-input" placeholder="検索ワードを入力...">
+    <button class="search-btn" id="search-prev">↑</button>
+    <button class="search-btn" id="search-next">↓</button>
+    <button class="search-btn" id="search-all-btn" style="display:none;">検索</button>
+  </div>
+  <div class="subfolders-row" id="search-subfolders-row">
+    <input type="checkbox" id="search-subfolders-check">
+    <label for="search-subfolders-check">サブフォルダも検索する</label>
+  </div>
+  <div class="search-result-info" id="search-result-info"></div>
+  <div class="search-notes-results" id="search-notes-results"></div>
+
+<script src="search-renderer.js"></script>
+</body>
+</html>
