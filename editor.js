@@ -381,6 +381,13 @@ function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appea
         curFrom: (o.curFrom != null ? o.curFrom : -1),
       }) })
     },
+    // 指定した文書位置の行を、画面分割の直後など「正規のCodeMirror更新サイクル」を経由して
+    // スクロール表示する。scrollDOM.scrollTopを直接書き換える方式は、CodeMirrorの
+    // 表示範囲（viewport）計算がまだ追いつかず一瞬何も描画されない不具合が起きるため、
+    // 必ずこちらを使う
+    scrollToPos: (pos, align) => {
+      view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: align || 'start' }) })
+    },
   }
 }
 

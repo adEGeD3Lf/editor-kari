@@ -1383,7 +1383,7 @@ function showEditor(content) {
       scheduleSave(text)
     },
     onCtrlF: openSearchFromEditor,
-    onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch() },
+    onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch(); else clearQuickSearch() },
   })
   attachLine1ContextMenu(wrap, () => cmInstance)
 
@@ -1426,7 +1426,7 @@ function toggleSplit() {
       untitledPlaceholder: activeNote ? activeNote.untitledName : '',
       onCtrlN: () => triggerNewNote(),
       onCtrlF: openSearchFromEditor,
-      onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch() },
+      onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch(); else clearQuickSearch() },
       onFocusChange: onEditorFocusChange,
       onChange: null, // 保存・タイトル反映は primary 側に集約する
       onUserChanges: changes => { if (cmInstance) cmInstance.applyRemote(changes) },
@@ -1452,8 +1452,11 @@ function toggleSplit() {
       const rect1 = cmInstance.view.scrollDOM.getBoundingClientRect()
       const pos = cmInstance.view.posAtCoords({ x: rect1.left + 4, y: rect1.bottom - 1 })
       if (pos == null) return
-      const docTop = cmInstance.view.lineBlockAt(pos).top
-      cmInstance2.view.scrollDOM.scrollTop = docTop
+      // scrollDOM.scrollTop を直接書き換えるのではなく、CodeMirverの正規の更新経路
+      // （scrollToPos＝EditorView.scrollIntoView）で設定する。
+      // 直接書き換えると表示範囲(viewport)の再計算が追いつかず、少しスクロールするまで
+      // 下画面に何も描画されない不具合が起きるため
+      cmInstance2.scrollToPos(pos, 'start')
     })
   } else {
     // 解除時：カーソルがある画面のスクロール位置・選択を、残る画面（primary）に引き継ぐ
@@ -1541,19 +1544,40 @@ function openSearchFromEditor() {
   updateEditorSearchInfo(input.value ? doFileQuery(input.value) : null)
   applySearchHighlight(input.value)
 }
+// クイック検索（Ctrl+W）でボックスを出さずにハイライトしたとき true。
+// ボックスを開かずにEscapeを押してもハイライトを消せるようにするためのフラグ
+let quickSearchActive = false
+function clearQuickSearch() {
+  if (!quickSearchActive) return
+  quickSearchActive = false
+  applySearchHighlight('')
+}
 function closeEditorSearch() {
   document.getElementById('editor-search-box').classList.remove('open')
   applySearchHighlight('')   // ハイライト解除
+  quickSearchActive = false
   if (cmInstance) cmInstance.focus()
 }
 // Ctrl+W（設定キー）：検索ボックスを出さずに、選択テキストでファイル内検索する。
-// 全ヒットをハイライトし、現在ヒットを選択状態にする（F3/Shift+F3 で移動）。選択が無ければ何もしない。
+// 全ヒットをハイライトする（選択中だったテキストの末尾にカーソルを移し、選択は解除する。
+// F3/Shift+F3 でそこから次・前のヒットへ移動できる）。選択が無ければ何もしない。
 function searchSelectionNoBox() {
   if (!cmInstance) return
-  const sel = currentEditorSelection()
-  if (!sel) return
+  const inst = (cmInstance2 && cmInstance2.view.hasFocus) ? cmInstance2 : cmInstance
+  const s = inst.view.state.selection.main
+  if (s.empty) return
+  const sel = inst.view.state.sliceDoc(s.from, s.to)
+  if (sel.includes('\n')) return
   document.getElementById('editor-search-input').value = sel  // F3・件数表示用に内部保持
-  updateEditorSearchInfo(doFileQuery(sel, false))   // クイック検索は正規表現を使わない
+  const r = doFileQuery(sel, false, { jump: false })   // クイック検索は正規表現を使わない・自動ジャンプもしない
+  // 元の選択位置に対応するヒットを探し、そこを「現在ヒット」にしておく（F3で次、Shift+F3で前へ進めるように）
+  const matchIdx = searchMatches.findIndex(m => m.from === s.from && m.to === s.to)
+  searchMatchIdx = matchIdx
+  r.current = matchIdx >= 0 ? matchIdx + 1 : 0
+  // カーソルは選択していたテキストの最後の文字の右隣に移動し、選択は解除する
+  inst.view.dispatch({ selection: { anchor: s.to, head: s.to }, scrollIntoView: true })
+  quickSearchActive = true
+  updateEditorSearchInfo(r)
   applySearchHighlight(sel, false)
 }
 // エディタのフォーカス変化：エディタにカーソルが入ったら現在ヒットも検索色に戻す
@@ -1610,23 +1634,25 @@ let searchMatchIdx = -1
 function jumpToMatch() {
   if (!cmInstance || searchMatchIdx < 0) return
   const m = searchMatches[searchMatchIdx]
-  cmInstance.view.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
+  // 画面分割中は、カーソルがある方の画面（フォーカスがある画面）で移動する
+  const inst = (cmInstance2 && cmInstance2.view.hasFocus) ? cmInstance2 : cmInstance
+  inst.view.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
 }
 
-// useRegex を省略すると Ctrl+F 検索バーのトグル（searchUseRegex）に従う。
-// クイック検索（Ctrl+W）からは false を明示的に渡して正規表現を使わない。
-function doFileQuery(query, useRegex) {
-  if (useRegex === undefined) useRegex = searchUseRegex
-  searchMatches = []; searchMatchIdx = -1
-  if (!query || !cmInstance) return { count: 0, current: 0 }
+// 現在の文書内容に対してマッチ位置を再計算する（編集後もズレないよう、移動の度に呼び直す）
+let lastSearchQuery = ''
+let lastSearchUseRegex = false
+function rebuildSearchMatches(query, useRegex) {
+  const matches = []
+  if (!query || !cmInstance) return matches
   const text = cmInstance.getValue()
   if (useRegex) {
     let re
-    try { re = new RegExp(query, 'gi') } catch (e) { return { count: 0, current: 0, error: true } }
+    try { re = new RegExp(query, 'gi') } catch (e) { return matches }
     let m
     while ((m = re.exec(text)) !== null) {
       if (m[0].length === 0) { re.lastIndex++; continue }  // 空マッチで無限ループ防止
-      searchMatches.push({ from: m.index, to: m.index + m[0].length })
+      matches.push({ from: m.index, to: m.index + m[0].length })
     }
   } else {
     const q = query.toLowerCase()
@@ -1635,18 +1661,43 @@ function doFileQuery(query, useRegex) {
     while (true) {
       const found = lower.indexOf(q, idx)
       if (found === -1) break
-      searchMatches.push({ from: found, to: found + query.length })
+      matches.push({ from: found, to: found + query.length })
       idx = found + query.length   // エディタ側のハイライト走査と一致させる（非重複）
     }
   }
-  if (searchMatches.length > 0) { searchMatchIdx = 0; jumpToMatch() }
+  return matches
+}
+
+// useRegex を省略すると Ctrl+F 検索バーのトグル（searchUseRegex）に従う。
+// クイック検索（Ctrl+W）からは false を明示的に渡して正規表現を使わない。
+// opts.jump を false にすると、ヒットしても自動でカーソル移動・選択をしない（クイック検索用）。
+function doFileQuery(query, useRegex, opts) {
+  if (useRegex === undefined) useRegex = searchUseRegex
+  const jump = !opts || opts.jump !== false
+  lastSearchQuery = query || ''
+  lastSearchUseRegex = useRegex
+  searchMatches = rebuildSearchMatches(query, useRegex)
+  searchMatchIdx = searchMatches.length > 0 ? 0 : -1
+  if (searchMatches.length > 0 && jump) jumpToMatch()
   return { count: searchMatches.length, current: searchMatches.length > 0 ? 1 : 0 }
 }
 
+// 移動する直前に文書内容からヒット位置を再計算してから移動する。
+// （編集でヒット位置がズレたまま古い座標へ移動してしまうバグの対策）
 function doFileNav(dir) {
-  if (searchMatches.length === 0) return { count: 0, current: 0 }
-  if (dir === 'prev') searchMatchIdx = (searchMatchIdx - 1 + searchMatches.length) % searchMatches.length
-  else searchMatchIdx = (searchMatchIdx + 1) % searchMatches.length
+  const prevFrom = (searchMatchIdx >= 0 && searchMatches[searchMatchIdx]) ? searchMatches[searchMatchIdx].from : -1
+  searchMatches = rebuildSearchMatches(lastSearchQuery, lastSearchUseRegex)
+  if (searchMatches.length === 0) { searchMatchIdx = -1; return { count: 0, current: 0 } }
+  if (prevFrom < 0) {
+    searchMatchIdx = (dir === 'prev') ? searchMatches.length - 1 : 0
+  } else if (dir === 'prev') {
+    let idx = searchMatches.findIndex(m => m.from >= prevFrom)
+    if (idx < 0) idx = searchMatches.length
+    searchMatchIdx = (idx - 1 + searchMatches.length) % searchMatches.length
+  } else {
+    const idx = searchMatches.findIndex(m => m.from > prevFrom)
+    searchMatchIdx = idx >= 0 ? idx : 0
+  }
   jumpToMatch()
   return { count: searchMatches.length, current: searchMatchIdx + 1 }
 }
