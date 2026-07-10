@@ -77,7 +77,7 @@ const searchHighlightField = StateField.define({
   provide: f => EditorView.decorations.from(f, v => v.deco),
 })
 
-function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appearance, onCtrlF, onCtrlN, showEditChars, wrapShortcuts, deleteShortcuts, scrollLines, untitledPlaceholder, splitToggleKey, splitMoveKey, searchKey, onSearchKey, onSplitToggle, onSplitMove, onUserChanges, onFocusChange, onEscape }) {
+function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appearance, onCtrlF, onCtrlN, showEditChars, wrapShortcuts, deleteShortcuts, scrollLines, untitledPlaceholder, splitToggleKey, splitMoveKey, searchKey, onSearchKey, onSplitToggle, onSplitMove, onUserChanges, onFocusChange, onEscape, onSelectionChange }) {
   const showWS = !!showEditChars
   const untitledText = untitledPlaceholder || ''
   let userChangesCb = onUserChanges || null   // 分割ビュー間の同期用（後から差し替え可能）
@@ -356,6 +356,13 @@ function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appea
             if (onChange) onChange(update.state.doc.toString())
             // ユーザー操作による変更だけ相手ビューへ伝播（適用中のエコーは除外）
             if (!applyingRemote && userChangesCb) userChangesCb(update.changes)
+          }
+          // クリック・矢印キーなどユーザー操作によるカーソル移動だけを通知する。
+          // F3移動やジャンプ処理はプログラムからの選択変更（userEventが付かない）なので対象外。
+          // これにより「検索ヒットの点滅」を、実際にユーザーがカーソルを動かしたときだけ止められる。
+          if (onSelectionChange && update.selectionSet &&
+              update.transactions.some(tr => tr.isUserEvent('select'))) {
+            onSelectionChange()
           }
         }),
       ]

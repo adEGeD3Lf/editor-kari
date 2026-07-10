@@ -1334,6 +1334,9 @@ function showEditor(content) {
   pane.style.background = ap.bg || '#b8b4ac'
   // 下部のステータスバー（ファイル名・保存済み）は廃止。検索バーはこの下部に出す。
   document.getElementById('editor-search-box').classList.remove('open')
+  // 検索ハイライトの点滅タイマーを止め、状態を初期化する（前のノートの検索を持ち越さない）
+  if (blinkRafId) { cancelAnimationFrame(blinkRafId); blinkRafId = null }
+  blinkOn = true; blinkStart = 0; blinkQuery = ''; searchMatches = []; searchMatchIdx = -1; quickSearchActive = false
   document.getElementById('editor-content').innerHTML =
     '<div class="cm-editor-wrap" id="cm-editor-wrap"></div>' +
     '<div class="cm-editor-wrap" id="cm-editor-wrap2" style="display:none; border-top:2px solid #a8a49c;"></div>'
@@ -1358,6 +1361,7 @@ function showEditor(content) {
     untitledPlaceholder: activeNote ? activeNote.untitledName : '',
     onCtrlN: () => triggerNewNote(),
     onFocusChange: onEditorFocusChange,
+    onSelectionChange: stopSearchBlink,
     onChange: text => {
       if (activeNote) {
         const lines = text.split('\n')
@@ -1428,6 +1432,7 @@ function toggleSplit() {
       onCtrlF: openSearchFromEditor,
       onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch(); else clearQuickSearch() },
       onFocusChange: onEditorFocusChange,
+    onSelectionChange: stopSearchBlink,
       onChange: null, // 保存・タイトル反映は primary 側に集約する
       onUserChanges: changes => { if (cmInstance) cmInstance.applyRemote(changes) },
     })
@@ -1516,22 +1521,61 @@ function updateEditorSearchInfo(r) {
   else el.textContent = r.current + ' / ' + r.count
 }
 // ヒットした全テキストをエディタ上でハイライト（色は外観設定）。
-// 現在ヒット（searchMatchIdx）は「選択範囲の色」、それ以外は「検索ヒットの色」にする。
-// ただしエディタにフォーカスが移ったら、現在ヒットも検索ヒットの色に戻す。
+// 現在ヒット（searchMatchIdx）は「選択範囲の色」と「検索ヒットの色」の間を
+// 0.5秒ごとに点滅させる（それ以外のヒットは常に検索ヒットの色）。
 let editorFocused = false
 let searchUseRegex = false   // Ctrl+F 検索バーの「正規表現」トグル（クイック検索は常に false）
-function applySearchHighlight(query, useRegex) {
-  if (useRegex === undefined) useRegex = searchUseRegex
+let blinkOn = true           // 点滅の位相：true=選択範囲の色、false=検索ヒットの色
+let blinkRafId = null        // 点滅用の requestAnimationFrame ID
+let blinkStart = 0           // 点滅を開始した時刻（この時刻からの経過時間で位相を決める）
+let blinkQuery = ''          // 点滅の再描画で使う現在のクエリ
+let blinkUseRegex = false
+// 実際にハイライトをエディタへ送る（点滅の再描画からも呼ぶ）
+function renderSearchHighlight() {
   const ap = activeConfig.appearance || {}
   const cur = searchMatches[searchMatchIdx]
   const opts = {
-    regex: !!useRegex,
+    regex: !!blinkUseRegex,
     bg: ap.searchBg || '#ffd54a', fg: ap.searchColor || '#1a1a18',
     selBg: ap.selBg || '#378ADD', selColor: ap.selColor || '#ffffff',
-    curFrom: (editorFocused || !cur) ? -1 : cur.from,
+    // 現在ヒットは点滅：blinkOn のときだけ選択範囲の色、それ以外は他のヒットと同じ検索ヒットの色
+    curFrom: (cur && blinkOn) ? cur.from : -1,
   }
-  if (cmInstance && cmInstance.setSearchHighlight) cmInstance.setSearchHighlight(query, opts)
-  if (cmInstance2 && cmInstance2.setSearchHighlight) cmInstance2.setSearchHighlight(query, opts)
+  if (cmInstance && cmInstance.setSearchHighlight) cmInstance.setSearchHighlight(blinkQuery, opts)
+  if (cmInstance2 && cmInstance2.setSearchHighlight) cmInstance2.setSearchHighlight(blinkQuery, opts)
+}
+// setInterval(500ms)でトグルする方式だと、バックグラウンドタブでの間引き・再開時などに
+// 複数回分まとめて発火して見かけ上の点滅が倍速（0.5秒の間に2回切り替わる）になることがあった。
+// 経過時間から位相を毎フレーム計算する方式にすると、何が起きても常に正しい周期に自己補正される。
+function blinkTick(now) {
+  if (!blinkStart) blinkStart = now
+  const phase = Math.floor((now - blinkStart) / 500) % 2 === 0
+  if (phase !== blinkOn) { blinkOn = phase; renderSearchHighlight() }
+  blinkRafId = requestAnimationFrame(blinkTick)
+}
+// ハイライトを設定し、現在ヒットの点滅を（再）開始する
+function applySearchHighlight(query, useRegex) {
+  if (useRegex === undefined) useRegex = searchUseRegex
+  blinkQuery = query || ''
+  blinkUseRegex = !!useRegex
+  if (blinkRafId) { cancelAnimationFrame(blinkRafId); blinkRafId = null }
+  blinkOn = true
+  blinkStart = 0   // 次のblinkTickで現在時刻を起点に位相をリセットする
+  renderSearchHighlight()
+  // クエリと現在ヒットがある間だけ点滅させる（0.5秒ごとに選択色↔検索色を入れ替え）
+  if (blinkQuery && searchMatches[searchMatchIdx]) {
+    blinkRafId = requestAnimationFrame(blinkTick)
+  }
+}
+// 点滅は「これが選択範囲であり、かつ検索ヒットでもある」ことを示すもの。
+// ユーザーがクリックや矢印キーでカーソルを動かすと選択範囲ではなくなるので、
+// 点滅を止めて「他のヒットと同じ検索ヒットの色」に固定する（ハイライト自体は消さない）。
+function stopSearchBlink() {
+  if (!blinkRafId) return
+  cancelAnimationFrame(blinkRafId)
+  blinkRafId = null
+  blinkOn = false
+  renderSearchHighlight()
 }
 function openSearchFromEditor() {
   if (!cmInstance) return
@@ -1631,12 +1675,21 @@ document.addEventListener('keydown', e => {
 let searchMatches = []
 let searchMatchIdx = -1
 
-function jumpToMatch() {
+function jumpToMatch(focusEditor) {
   if (!cmInstance || searchMatchIdx < 0) return
   const m = searchMatches[searchMatchIdx]
   // 画面分割中は、カーソルがある方の画面（フォーカスがある画面）で移動する
   const inst = (cmInstance2 && cmInstance2.view.hasFocus) ? cmInstance2 : cmInstance
-  inst.view.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
+  if (focusEditor) {
+    // F3/Shift+F3 での移動：カーソルをヒットの最後の文字の右隣に置き（選択は作らない）、
+    // 検索ボックスではなくテキストエディタにフォーカスを移す。
+    // 現在ヒットの位置は点滅ハイライトで示される。
+    inst.view.dispatch({ selection: { anchor: m.to, head: m.to }, scrollIntoView: true })
+    inst.focus()
+  } else {
+    // 検索ボックスで入力中：フォーカスは移さず、ヒットを画面内へスクロールするだけ
+    inst.scrollToPos(m.from, 'center')
+  }
 }
 
 // 現在の文書内容に対してマッチ位置を再計算する（編集後もズレないよう、移動の度に呼び直す）
@@ -1678,7 +1731,8 @@ function doFileQuery(query, useRegex, opts) {
   lastSearchUseRegex = useRegex
   searchMatches = rebuildSearchMatches(query, useRegex)
   searchMatchIdx = searchMatches.length > 0 ? 0 : -1
-  if (searchMatches.length > 0 && jump) jumpToMatch()
+  // 検索バーで入力中の初回ヒットはフォーカスを移さずスクロールのみ（入力を続けられるように）
+  if (searchMatches.length > 0 && jump) jumpToMatch(false)
   return { count: searchMatches.length, current: searchMatches.length > 0 ? 1 : 0 }
 }
 
@@ -1698,7 +1752,8 @@ function doFileNav(dir) {
     const idx = searchMatches.findIndex(m => m.from > prevFrom)
     searchMatchIdx = idx >= 0 ? idx : 0
   }
-  jumpToMatch()
+  // F3/Shift+F3 での移動：カーソルをヒット末尾の右隣へ置き、テキストエディタにフォーカスを移す
+  jumpToMatch(true)
   return { count: searchMatches.length, current: searchMatchIdx + 1 }
 }
 

@@ -11,9 +11,7 @@
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13px;
       background: #f0eeea; color: #1a1a18; display: flex; flex-direction: column; padding: 10px 12px;
     }
-    .search-mode-tabs { display: flex; border-bottom: 1px solid #c8c4bc; margin-bottom: 10px; padding-bottom: 2px; align-items: center; flex-shrink: 0; }
-    .search-mode-tab { flex: 1; text-align: center; padding: 4px; font-size: 12px; cursor: pointer; color: #888; border-bottom: 2px solid transparent; font-weight: 500; }
-    .search-mode-tab.active { color: #378ADD; border-bottom-color: #378ADD; font-weight: bold; }
+    .search-title { font-size: 13px; font-weight: bold; color: #333; padding-bottom: 8px; flex-shrink: 0; }
     .search-row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; flex-shrink: 0; }
     .search-row input[type="text"] { flex: 1; padding: 5px 8px; border: 1px solid #c8c4bc; border-radius: 4px; font-size: 13px; background: #fff; outline: none; }
     .search-row input[type="text"]:focus { border-color: #888; }
@@ -33,17 +31,12 @@
   </style>
 </head>
 <body>
-  <div class="search-mode-tabs">
-    <div class="search-mode-tab active" data-smode="file">ファイル内検索</div>
-    <div class="search-mode-tab" data-smode="all">フォルダ内一括検索</div>
-  </div>
+  <div class="search-title">フォルダ内一括検索</div>
   <div class="search-row">
     <input type="text" id="search-main-input" placeholder="検索ワードを入力...">
-    <button class="search-btn" id="search-prev">↑</button>
-    <button class="search-btn" id="search-next">↓</button>
-    <button class="search-btn" id="search-all-btn" style="display:none;">検索</button>
+    <button class="search-btn" id="search-all-btn">検索</button>
   </div>
-  <div class="subfolders-row" id="search-subfolders-row">
+  <div class="subfolders-row" id="search-subfolders-row" style="display:flex;">
     <input type="checkbox" id="search-subfolders-check">
     <label for="search-subfolders-check">サブフォルダも検索する</label>
   </div>

@@ -152,7 +152,7 @@ const APP_SETTINGS_FILE   = path.join(DATA_DIR, 'app-settings.json')
 const TEXT_EXTENSIONS = [
   '.txt', '.md', '.markdown', '.json', '.js', '.ts', '.jsx', '.tsx',
   '.html', '.htm', '.css', '.scss', '.less', '.py', '.rb', '.php',
-  '.java', '.c', '.cpp', '.h', '.cs', '.go', '.rs', '.swift',
+  '.java', '.c', '.cpp', '.h', '.cs', '.go', '.rs', '.swift', '.pyw',
   '.sh', '.bat', '.ps1', '.yaml', '.yml', '.toml', '.ini', '.cfg',
   '.xml', '.svg', '.sql', '.r', '.lua', '.vim', '.gitignore', '.env',
   '.log', '.csv', '.tsv', '.au3', '.ahk'
