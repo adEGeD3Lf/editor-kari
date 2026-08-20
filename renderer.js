@@ -1,3 +1,12 @@
+// 中ペインでダブルクリックしたときに「編集」ではなく「実行」する拡張子
+// （バッチ・スクリプト・実行ファイル）
+const EXECUTABLE_EXTENSIONS = new Set(['.bat', '.cmd', '.ps1', '.vbs', '.py', '.pyw', '.sh', '.au3', '.ahk', '.exe', '.com', '.msi'])
+function isExecutableNote(name) {
+  const dot = name.lastIndexOf('.')
+  if (dot < 0) return false
+  return EXECUTABLE_EXTENSIONS.has(name.slice(dot).toLowerCase())
+}
+
 // --- 状態 ---
 let boxes = []
 let activeBoxId = null
@@ -292,7 +301,9 @@ function getFolderIcon() {
   return folderIconPromise
 }
 async function updateIcons() {
-  const els = Array.from(document.querySelectorAll('[data-icon-path]'))
+  // data-icon-path は消さずに残す（アイコン更新ボタンで再取得できるように）。
+  // 取得済みかどうかは data-icon-loaded で判定する。
+  const els = Array.from(document.querySelectorAll('[data-icon-path]:not([data-icon-loaded])'))
   const dirEls = []
   for (const el of els) {
     const path = el.dataset.iconPath
@@ -305,7 +316,7 @@ async function updateIcons() {
       const dkey = 'dir:' + path.toLowerCase()
       if (iconCache[dkey]) {
         el.innerHTML = iconImgHtml(iconCache[dkey], emScale)
-        delete el.dataset.iconPath
+        el.dataset.iconLoaded = '1'
         continue
       }
       dirEls.push({ el, path, emScale, dkey })
@@ -315,7 +326,7 @@ async function updateIcons() {
     const key = (path.split('.').pop() || 'txt').toLowerCase()
     if (iconCache[key]) {
       el.innerHTML = iconImgHtml(iconCache[key], emScale)
-      delete el.dataset.iconPath
+      el.dataset.iconLoaded = '1'
       continue
     }
     window.kami.getFileIcon(path, 'small').then(dataUrl => {
@@ -323,9 +334,9 @@ async function updateIcons() {
         iconCache[key] = dataUrl
         el.innerHTML = iconImgHtml(dataUrl, emScale)
       }
-      delete el.dataset.iconPath
+      el.dataset.iconLoaded = '1'
     }).catch(() => {
-      delete el.dataset.iconPath
+      el.dataset.iconLoaded = '1'
     })
   }
 
@@ -345,9 +356,20 @@ async function updateIcons() {
         if (generic === null) { try { generic = await getFolderIcon() } catch (e) { generic = undefined } }
         if (generic) d.el.innerHTML = iconImgHtml(generic, d.emScale)
       }
-      delete d.el.dataset.iconPath
+      d.el.dataset.iconLoaded = '1'
     }
   }
+}
+
+// フォルダアイコンを再取得する（アイコンキャッシュの更新反映用）。
+// 汎用フォルダアイコンのキャッシュも作り直し、画面に出ているフォルダアイコンをすべて再取得させる。
+async function refreshFolderIcons() {
+  Object.keys(iconCache).forEach(k => { if (k.startsWith('dir:')) delete iconCache[k] })
+  folderIconPromise = null
+  document.querySelectorAll('[data-icon-path][data-icon-isdir="true"]').forEach(el => {
+    delete el.dataset.iconLoaded
+  })
+  await updateIcons()
 }
 
 const DEFAULT_BLOCK_RULES = [
@@ -405,61 +427,81 @@ function computeTitleName(firstLine, untitledName, currentName) {
 }
 
 // ===== 自動保存 =====
+// 保存対象のノートは「予約した時点の activeNote」に固定する（発火時に活動中のノートを
+// 読み直すと、待機中にファイルを切り替えた場合に別のファイルへ誤って保存してしまうため）。
+let pendingSaveNote = null
+let pendingSaveContent = null
+
 function scheduleSave(content) {
   setSaveStatus('編集中...')
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(async () => {
-    if (!activeNote) return
+  pendingSaveNote = activeNote
+  pendingSaveContent = content
+  saveTimer = setTimeout(flushPendingSave, 800)
+}
 
-    // 0行目はタイトル行（ファイル名）。1行目以降が実際の本文
-    const lines = content.split('\n')
-    const firstLine = lines[0]
-    const titleEmpty = firstLine.trim() === ''
-    const newName = computeTitleName(firstLine, activeNote.untitledName, activeNote.name)
-    const fileContent = lines.slice(1).join('\n')
+// 予約中の保存があれば即座に実行する（ファイル切り替え・箱切り替えなど、待機中に
+// activeNote が変わってしまう操作の前に必ず呼ぶ）。
+async function flushPendingSave() {
+  clearTimeout(saveTimer)
+  saveTimer = null
+  const note = pendingSaveNote
+  const content = pendingSaveContent
+  pendingSaveNote = null
+  pendingSaveContent = null
+  if (!note) return
 
-    // 何も入力されていない（タイトル空＆本文空）新規ノートは保存しない
-    if (activeNote.isNew && fileContent.trim() === '' && titleEmpty) return
+  // 0行目はタイトル行（ファイル名）。1行目以降が実際の本文
+  const lines = content.split('\n')
+  const firstLine = lines[0]
+  const titleEmpty = firstLine.trim() === ''
+  const newName = computeTitleName(firstLine, note.untitledName, note.name)
+  const fileContent = lines.slice(1).join('\n')
 
-    const wasNew = activeNote.isNew
-    if (activeNote.isNew) {
-      activeNote.isNew = false
-      pendingNewNote = null
-      document.querySelectorAll('.note-item').forEach(el => {
-        if (el.dataset.notePath === activeNote.path) el.classList.remove('is-new')
-      })
+  // 何も入力されていない（タイトル空＆本文空）新規ノートは保存しない
+  if (note.isNew && fileContent.trim() === '' && titleEmpty) return
+
+  const wasNew = note.isNew
+  const isStillActive = activeNote === note
+  if (note.isNew) {
+    note.isNew = false
+    if (isStillActive) pendingNewNote = null
+    document.querySelectorAll('.note-item').forEach(el => {
+      if (el.dataset.notePath === note.path) el.classList.remove('is-new')
+    })
+  }
+
+  const oldName = note.name
+  const result = await window.kami.saveAndRenameNote(note.path, newName, fileContent)
+  if (result && result.success) {
+    // 分類割り当てをリネームに追従させる
+    if (oldName !== result.name) {
+      const fp0 = getCurrentFolderPath()
+      const map = fp0 ? fileCategories[fp0] : null
+      if (map && map[oldName]) {
+        map[result.name] = map[oldName]
+        delete map[oldName]
+        await persistFolderSetting(fp0, { fileCategories: map })
+      }
     }
-    
-    const oldName = activeNote.name
-    const result = await window.kami.saveAndRenameNote(activeNote.path, newName, fileContent)
-    if (result && result.success) {
-      // 分類割り当てをリネームに追従させる
-      if (oldName !== result.name) {
-        const fp0 = getCurrentFolderPath()
-        const map = fp0 ? fileCategories[fp0] : null
-        if (map && map[oldName]) {
-          map[result.name] = map[oldName]
-          delete map[oldName]
-          await persistFolderSetting(fp0, { fileCategories: map })
-        }
-      }
-      activeNote.path = result.path
-      activeNote.name = result.name
+    note.path = result.path
+    note.name = result.name
 
-      const fp = getCurrentFolderPath()
-      // 自由配列のときは、保存した新規ファイルを並びの一番上にする
-      if (wasNew && currentSort === 'custom' && fp) {
-        const rest = (customOrder[fp] || []).filter(n => n !== result.name)
-        customOrder[fp] = [result.name, ...rest]
-        await persistFolderSetting(fp, { customOrder: customOrder[fp] })
-      }
-      if (fp) await loadNotes(fp)
+    const fp = getCurrentFolderPath()
+    // 自由配列のときは、保存した新規ファイルを並びの一番上にする
+    if (wasNew && currentSort === 'custom' && fp) {
+      const rest = (customOrder[fp] || []).filter(n => n !== result.name)
+      customOrder[fp] = [result.name, ...rest]
+      await persistFolderSetting(fp, { customOrder: customOrder[fp] })
+    }
+    if (fp) await loadNotes(fp)
 
+    if (isStillActive) {
       const fileNameDisplay = document.querySelector('.file-name-display')
       if (fileNameDisplay) fileNameDisplay.textContent = result.name
     }
-    setSaveStatus('保存済み')
-  }, 800)
+  }
+  if (isStillActive) setSaveStatus('保存済み')
 }
 
 function setSaveStatus(msg) {
@@ -580,7 +622,7 @@ async function removeBox(id) {
     renderBreadcrumb()
     activeConfig = { blockRules: [], hlRules: [], appearance: {} }
     document.getElementById('notes-box-name').textContent = '箱を選んでください'
-    document.getElementById('btn-new-note').style.display = 'none'
+    document.getElementById('btn-refresh-icons').style.display = 'none'
     document.getElementById('notes-list').innerHTML = '<div class="notes-empty">箱を選んでください</div>'
     showEditorPlaceholder()
   }
@@ -672,7 +714,7 @@ async function appendTreeItems(container, folderPath, depth) {
         selectedNotePaths = new Set()
         document.getElementById('notes-box-name').textContent = displayName
         renderBreadcrumb()
-        document.getElementById('btn-new-note').style.display = ''
+        document.getElementById('btn-refresh-icons').style.display = ''
         // 「フォルダ」タブで普通に開いた場合は、お気に入り個別設定（外観・ルール）を反映せずデフォルトを使う
         // 「フォルダ」タブ（普通のフォルダ）は並び順を記憶しない。外観・ルールはアプリ全体設定。
         await loadActiveConfigFromDefault()
@@ -789,7 +831,19 @@ function renderBreadcrumb() {
     const a = document.createElement('span')
     a.className = 'bc-item' + (i === parts.length - 1 ? ' current' : '')
     a.textContent = p.name
-    if (i < parts.length - 1) a.addEventListener('click', () => navigateToFolder(p.path))
+    if (i < parts.length - 1) {
+      a.addEventListener('click', () => navigateToFolder(p.path))
+      // 中ペインのファイルをパンくずの上位フォルダへドラッグ＆ドロップで移動できるようにする
+      // （現在のフォルダ自体＝一番下の項目はドロップ先にしない）
+      a.addEventListener('dragover', e => { if (draggedNote) { e.preventDefault(); a.classList.add('drop-target') } })
+      a.addEventListener('dragleave', () => a.classList.remove('drop-target'))
+      a.addEventListener('drop', async e => {
+        a.classList.remove('drop-target')
+        if (!draggedNote) return
+        e.preventDefault()
+        await moveSelectedToFolder(p.path)
+      })
+    }
     line.appendChild(a)
     el.appendChild(line)
   })
@@ -803,7 +857,7 @@ async function navigateToFolder(folderPath, createNew) {
   selectedNotePaths = new Set()
   await loadActiveConfigFromDefault()
   await applyFolderSettings(folderPath, inFavoriteMode())
-  document.getElementById('btn-new-note').style.display = ''
+  document.getElementById('btn-refresh-icons').style.display = ''
   renderBreadcrumb()
   await loadNotes(folderPath)
   window.kami.notifyFolderChanged(folderPath)
@@ -854,7 +908,7 @@ async function restoreLastState() {
         notesRootPath = null; notesRootName = null; currentNotesFolder = null
         document.getElementById('notes-box-name').textContent = st.folderPath.split('\\').pop() || st.folderPath
         renderBreadcrumb()
-        document.getElementById('btn-new-note').style.display = ''
+        document.getElementById('btn-refresh-icons').style.display = ''
         await loadActiveConfigFromDefault()
         await applyFolderSettings(st.folderPath, false)
         const pn = document.getElementById('pane-notes')
@@ -982,6 +1036,14 @@ function renderNoteList(notes, folderPath, dirs) {
         if (!result) return
         await handleNoteMenuAction(result, note.name, false)
       })
+      // .bat/.py/.exe など実行可能なファイルは、ダブルクリックで（編集ではなく）実行する
+      if (isExecutableNote(note.name)) {
+        div.addEventListener('dblclick', async e => {
+          e.preventDefault()
+          const r = await window.kami.openPath(note.path)
+          if (r && !r.success && r.error) alert('実行できませんでした: ' + r.error)
+        })
+      }
     }
 
     setupItemDrag(div, item, idx, list)
@@ -1098,7 +1160,7 @@ document.getElementById('modal-confirm').addEventListener('keydown', e => {
   else if (e.key === 'Escape') { e.preventDefault(); closeConfirm(false) }
 })
 
-// 新規ファイル作成（Ctrl+N・＋ボタン共通）
+// 新規ファイル作成（Ctrl+N）
 async function triggerNewNote() {
   const fp = getCurrentFolderPath()
   if (!fp) return
@@ -1206,6 +1268,8 @@ function selectNoteRange(anchorPath, targetPath) {
 }
 
 async function selectNote(note, isNew) {
+  // 予約中の保存があれば、ファイルを切り替える前に確定させる
+  await flushPendingSave()
   // (無題…) のプレースホルダ用に作成日時と無題名を決める
   let untitledName, birthtime
   if (note.untitledName) {
@@ -1231,11 +1295,8 @@ async function selectNote(note, isNew) {
   showEditor(docContent)
 }
 
-document.getElementById('btn-new-note').addEventListener('click', async () => {
-  const folderPath = getCurrentFolderPath()
-  if (!folderPath) return
-  await discardPendingNewNote()
-  await createNewNote(folderPath)
+document.getElementById('btn-refresh-icons').addEventListener('click', async () => {
+  await refreshFolderIcons()
 })
 
 const SORT_LABELS = { mtime: '更新順', name: '名前順', custom: '自由' }
@@ -1305,6 +1366,49 @@ function showEditorPlaceholder() {
 // 分割ビュー（2つ目のエディタ）。primary=cmInstance（上）, secondary=cmInstance2（下）
 let cmInstance2 = null
 let splitActive = false
+// 分割中の「最新の内容」。上下どちらを編集しても、変更のたびにここへ反映する。
+// 上下2画面はリアルタイムには同期させず（同時編集のOT同期は壊れやすく、実際に
+// 「切り取ったはずのテキストが消える」不具合の原因になっていた）、
+// 代わりに「フォーカスが移った画面だけ、最新の内容に追いつかせる」方式にする。
+// これなら編集した側は必ずそのまま保存され、もう片方は次にクリックした瞬間に最新化される。
+let splitDocText = ''
+
+// 上下どちらかの編集内容を確定させる（保存予約・タイトル更新・最新内容の記録を1箇所に集約）
+function handleEditorTextChange(text) {
+  splitDocText = text
+  if (activeNote) {
+    const lines = text.split('\n')
+    const firstLine = lines[0]
+    const tempName = computeTitleName(firstLine, activeNote.untitledName, activeNote.name)
+    const itemEl = document.querySelector(`.note-item[data-note-path="${activeNote.path}"]`)
+    if (itemEl) {
+      const nameSpan = itemEl.querySelector('.note-name')
+      if (nameSpan) {
+        const iconSpan = nameSpan.querySelector('.note-icon')
+        if (iconSpan) {
+          nameSpan.innerHTML = ''
+          nameSpan.appendChild(iconSpan)
+          nameSpan.appendChild(document.createTextNode(' ' + tempName))
+        } else {
+          nameSpan.textContent = tempName
+        }
+      }
+    }
+    const fileNameDisplay = document.querySelector('.file-name-display')
+    if (fileNameDisplay) fileNameDisplay.textContent = tempName
+  }
+  scheduleSave(text)
+}
+
+// 分割中、フォーカスが入った画面が古い内容のままなら最新内容に追いつかせる。
+// カーソル位置は文字数でできるだけ保つ（内容が変わっていれば文書長でクランプ）。
+function syncSplitPaneIfStale(inst) {
+  if (!inst || !splitActive) return
+  if (inst.getValue() === splitDocText) return
+  const pos = Math.min(inst.view.state.selection.main.head, splitDocText.length)
+  inst.setValue(splitDocText)
+  inst.view.dispatch({ selection: { anchor: pos, head: pos } })
+}
 
 // エディタの1行目（ファイル名表示行）で右クリックしたときだけ、分類メニューを
 // 切り取り/コピー等より上に出す独自メニューを表示する。それ以外の行は通常の編集メニューに任せる。
@@ -1334,6 +1438,10 @@ function showEditor(content) {
   pane.style.background = ap.bg || '#b8b4ac'
   // 下部のステータスバー（ファイル名・保存済み）は廃止。検索バーはこの下部に出す。
   document.getElementById('editor-search-box').classList.remove('open')
+  // 検索ハイライトの点滅タイマーを止め、状態を初期化する（前のノートの検索を持ち越さない）
+  if (blinkRafId) { cancelAnimationFrame(blinkRafId); blinkRafId = null }
+  blinkOn = true; blinkStart = 0; blinkQuery = ''; searchMatches = []; searchMatchIdx = -1; quickSearchActive = false
+  splitDocText = content
   document.getElementById('editor-content').innerHTML =
     '<div class="cm-editor-wrap" id="cm-editor-wrap"></div>' +
     '<div class="cm-editor-wrap" id="cm-editor-wrap2" style="display:none; border-top:2px solid #a8a49c;"></div>'
@@ -1357,33 +1465,11 @@ function showEditor(content) {
     onSplitMove:    () => moveSplitFocus(),
     untitledPlaceholder: activeNote ? activeNote.untitledName : '',
     onCtrlN: () => triggerNewNote(),
-    onFocusChange: onEditorFocusChange,
-    onChange: text => {
-      if (activeNote) {
-        const lines = text.split('\n')
-        const firstLine = lines[0]
-        const tempName = computeTitleName(firstLine, activeNote.untitledName, activeNote.name)
-        const itemEl = document.querySelector(`.note-item[data-note-path="${activeNote.path}"]`)
-        if (itemEl) {
-          const nameSpan = itemEl.querySelector('.note-name')
-          if (nameSpan) {
-            const iconSpan = nameSpan.querySelector('.note-icon')
-            if (iconSpan) {
-              nameSpan.innerHTML = ''
-              nameSpan.appendChild(iconSpan)
-              nameSpan.appendChild(document.createTextNode(' ' + tempName))
-            } else {
-              nameSpan.textContent = tempName
-            }
-          }
-        }
-        const fileNameDisplay = document.querySelector('.file-name-display')
-        if (fileNameDisplay) fileNameDisplay.textContent = tempName
-      }
-      scheduleSave(text)
-    },
+    onFocusChange: focused => { onEditorFocusChange(focused); if (focused) syncSplitPaneIfStale(cmInstance) },
+    onSelectionChange: stopSearchBlink,
+    onChange: handleEditorTextChange,
     onCtrlF: openSearchFromEditor,
-    onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch() },
+    onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch(); else clearQuickSearch() },
   })
   attachLine1ContextMenu(wrap, () => cmInstance)
 
@@ -1426,14 +1512,12 @@ function toggleSplit() {
       untitledPlaceholder: activeNote ? activeNote.untitledName : '',
       onCtrlN: () => triggerNewNote(),
       onCtrlF: openSearchFromEditor,
-      onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch() },
-      onFocusChange: onEditorFocusChange,
-      onChange: null, // 保存・タイトル反映は primary 側に集約する
-      onUserChanges: changes => { if (cmInstance) cmInstance.applyRemote(changes) },
+      onEscape: () => { if (document.getElementById('editor-search-box').classList.contains('open')) closeEditorSearch(); else clearQuickSearch() },
+      onFocusChange: focused => { onEditorFocusChange(focused); if (focused) syncSplitPaneIfStale(cmInstance2) },
+      onSelectionChange: stopSearchBlink,
+      onChange: handleEditorTextChange,
     })
     attachLine1ContextMenu(wrap2, () => cmInstance2)
-    // primary の編集を secondary にも伝播
-    cmInstance.setUserChanges(changes => { if (cmInstance2) cmInstance2.applyRemote(changes) })
     splitActive = true
     // 上ウィンドウは分割前と同じ表示位置を維持し、下ウィンドウは
     // 「上ウィンドウの表示が今切れた位置」から続けて表示する。
@@ -1452,8 +1536,11 @@ function toggleSplit() {
       const rect1 = cmInstance.view.scrollDOM.getBoundingClientRect()
       const pos = cmInstance.view.posAtCoords({ x: rect1.left + 4, y: rect1.bottom - 1 })
       if (pos == null) return
-      const docTop = cmInstance.view.lineBlockAt(pos).top
-      cmInstance2.view.scrollDOM.scrollTop = docTop
+      // scrollDOM.scrollTop を直接書き換えるのではなく、CodeMirverの正規の更新経路
+      // （scrollToPos＝EditorView.scrollIntoView）で設定する。
+      // 直接書き換えると表示範囲(viewport)の再計算が追いつかず、少しスクロールするまで
+      // 下画面に何も描画されない不具合が起きるため
+      cmInstance2.scrollToPos(pos, 'start')
     })
   } else {
     // 解除時：カーソルがある画面のスクロール位置・選択を、残る画面（primary）に引き継ぐ
@@ -1473,9 +1560,11 @@ function toggleSplit() {
       sel = cmInstance2.view.state.selection
     }
     if (cmInstance2) { cmInstance2.view.destroy(); cmInstance2 = null }
-    cmInstance.setUserChanges(null)
     wrap2.style.display = 'none'; wrap2.innerHTML = ''
     splitActive = false
+    // 残る画面（primary）の内容を、最後に編集された内容に必ずそろえる
+    // （下画面だけを編集して、一度も上画面に戻らないまま分割解除した場合を含む）
+    if (cmInstance.getValue() !== splitDocText) cmInstance.setValue(splitDocText)
     if (sel) cmInstance.view.dispatch({ selection: sel })
     if (sc !== null) {
       const max = cmInstance.view.scrollDOM.scrollHeight - cmInstance.view.scrollDOM.clientHeight
@@ -1513,22 +1602,66 @@ function updateEditorSearchInfo(r) {
   else el.textContent = r.current + ' / ' + r.count
 }
 // ヒットした全テキストをエディタ上でハイライト（色は外観設定）。
-// 現在ヒット（searchMatchIdx）は「選択範囲の色」、それ以外は「検索ヒットの色」にする。
-// ただしエディタにフォーカスが移ったら、現在ヒットも検索ヒットの色に戻す。
+// 現在ヒット（searchMatchIdx）は「選択範囲の色」と「検索ヒットの色」の間を
+// 0.5秒ごとに点滅させる（それ以外のヒットは常に検索ヒットの色）。
 let editorFocused = false
 let searchUseRegex = false   // Ctrl+F 検索バーの「正規表現」トグル（クイック検索は常に false）
-function applySearchHighlight(query, useRegex) {
-  if (useRegex === undefined) useRegex = searchUseRegex
+let blinkOn = true           // 点滅の位相：true=選択範囲の色、false=検索ヒットの色
+let blinkRafId = null        // 点滅用の requestAnimationFrame ID
+let blinkStart = 0           // 点滅を開始した時刻（この時刻からの経過時間で位相を決める）
+let blinkQuery = ''          // 点滅の再描画で使う現在のクエリ
+let blinkUseRegex = false
+// 実際にハイライトをエディタへ送る（点滅の再描画からも呼ぶ）
+function renderSearchHighlight() {
   const ap = activeConfig.appearance || {}
   const cur = searchMatches[searchMatchIdx]
   const opts = {
-    regex: !!useRegex,
+    regex: !!blinkUseRegex,
     bg: ap.searchBg || '#ffd54a', fg: ap.searchColor || '#1a1a18',
     selBg: ap.selBg || '#378ADD', selColor: ap.selColor || '#ffffff',
-    curFrom: (editorFocused || !cur) ? -1 : cur.from,
+    // 現在ヒットは点滅：blinkOn のときだけ選択範囲の色、それ以外は他のヒットと同じ検索ヒットの色
+    curFrom: (cur && blinkOn) ? cur.from : -1,
   }
-  if (cmInstance && cmInstance.setSearchHighlight) cmInstance.setSearchHighlight(query, opts)
-  if (cmInstance2 && cmInstance2.setSearchHighlight) cmInstance2.setSearchHighlight(query, opts)
+  if (cmInstance && cmInstance.setSearchHighlight) cmInstance.setSearchHighlight(blinkQuery, opts)
+  if (cmInstance2 && cmInstance2.setSearchHighlight) cmInstance2.setSearchHighlight(blinkQuery, opts)
+}
+// setInterval(500ms)でトグルする方式だと、バックグラウンドタブでの間引き・再開時などに
+// 複数回分まとめて発火して見かけ上の点滅が倍速（0.5秒の間に2回切り替わる）になることがあった。
+// 経過時間から位相を毎フレーム計算する方式にすると、何が起きても常に正しい周期に自己補正される。
+function blinkTick(now) {
+  if (!blinkStart) blinkStart = now
+  const phase = Math.floor((now - blinkStart) / 500) % 2 === 0
+  if (phase !== blinkOn) { blinkOn = phase; renderSearchHighlight() }
+  blinkRafId = requestAnimationFrame(blinkTick)
+}
+// ハイライトを設定し、現在ヒットの点滅を（再）開始する
+function applySearchHighlight(query, useRegex) {
+  if (useRegex === undefined) useRegex = searchUseRegex
+  blinkQuery = query || ''
+  blinkUseRegex = !!useRegex
+  if (blinkRafId) { cancelAnimationFrame(blinkRafId); blinkRafId = null }
+  blinkOn = true
+  blinkStart = 0   // 次のblinkTickで現在時刻を起点に位相をリセットする
+  renderSearchHighlight()
+  // クエリと現在ヒットがある間だけ点滅させる（0.5秒ごとに選択色↔検索色を入れ替え）
+  if (blinkQuery && searchMatches[searchMatchIdx]) {
+    blinkRafId = requestAnimationFrame(blinkTick)
+  }
+  // 検索ボックスが閉じている状態でハイライトが付いている場合（Ctrl+Wのクイック検索、
+  // または「ESCで検索を閉じたあとF3で移動」など）は、ボックスなしでEscapeを押したときに
+  // ハイライトを消せるようにフラグを立てておく
+  const box = document.getElementById('editor-search-box')
+  quickSearchActive = !!blinkQuery && !(box && box.classList.contains('open'))
+}
+// 点滅は「これが選択範囲であり、かつ検索ヒットでもある」ことを示すもの。
+// ユーザーがクリックや矢印キーでカーソルを動かすと選択範囲ではなくなるので、
+// 点滅を止めて「他のヒットと同じ検索ヒットの色」に固定する（ハイライト自体は消さない）。
+function stopSearchBlink() {
+  if (!blinkRafId) return
+  cancelAnimationFrame(blinkRafId)
+  blinkRafId = null
+  blinkOn = false
+  renderSearchHighlight()
 }
 function openSearchFromEditor() {
   if (!cmInstance) return
@@ -1541,19 +1674,42 @@ function openSearchFromEditor() {
   updateEditorSearchInfo(input.value ? doFileQuery(input.value) : null)
   applySearchHighlight(input.value)
 }
+// 検索ボックスを開かずにハイライトが出ている状態（Ctrl+Wのクイック検索、
+// または「ESCで検索ボックスを閉じたあとF3で移動」など）かどうか。
+// applySearchHighlight() が呼ばれるたびに自動更新される。
+// これが true の間にボックスなしでEscapeを押すと、ハイライトを消せる。
+let quickSearchActive = false
+function clearQuickSearch() {
+  if (!quickSearchActive) return
+  quickSearchActive = false
+  applySearchHighlight('')
+}
 function closeEditorSearch() {
   document.getElementById('editor-search-box').classList.remove('open')
   applySearchHighlight('')   // ハイライト解除
+  quickSearchActive = false
   if (cmInstance) cmInstance.focus()
 }
 // Ctrl+W（設定キー）：検索ボックスを出さずに、選択テキストでファイル内検索する。
-// 全ヒットをハイライトし、現在ヒットを選択状態にする（F3/Shift+F3 で移動）。選択が無ければ何もしない。
+// 全ヒットをハイライトする（選択中だったテキストの末尾にカーソルを移し、選択は解除する。
+// F3/Shift+F3 でそこから次・前のヒットへ移動できる）。選択が無ければ何もしない。
 function searchSelectionNoBox() {
   if (!cmInstance) return
-  const sel = currentEditorSelection()
-  if (!sel) return
+  const inst = (cmInstance2 && cmInstance2.view.hasFocus) ? cmInstance2 : cmInstance
+  const s = inst.view.state.selection.main
+  if (s.empty) return
+  const sel = inst.view.state.sliceDoc(s.from, s.to)
+  if (sel.includes('\n')) return
   document.getElementById('editor-search-input').value = sel  // F3・件数表示用に内部保持
-  updateEditorSearchInfo(doFileQuery(sel, false))   // クイック検索は正規表現を使わない
+  const r = doFileQuery(sel, false, { jump: false })   // クイック検索は正規表現を使わない・自動ジャンプもしない
+  // 元の選択位置に対応するヒットを探し、そこを「現在ヒット」にしておく（F3で次、Shift+F3で前へ進めるように）
+  const matchIdx = searchMatches.findIndex(m => m.from === s.from && m.to === s.to)
+  searchMatchIdx = matchIdx
+  r.current = matchIdx >= 0 ? matchIdx + 1 : 0
+  // カーソルは選択していたテキストの最後の文字の右隣に移動し、選択は解除する
+  inst.view.dispatch({ selection: { anchor: s.to, head: s.to }, scrollIntoView: true })
+  quickSearchActive = true
+  updateEditorSearchInfo(r)
   applySearchHighlight(sel, false)
 }
 // エディタのフォーカス変化：エディタにカーソルが入ったら現在ヒットも検索色に戻す
@@ -1597,8 +1753,8 @@ function searchNavigate(dir) {
   else navAndHighlight(dir)
 }
 // 移動するたびに、現在ヒットの色（選択範囲の色）を付け直す
-function navAndHighlight(dir) {
-  updateEditorSearchInfo(doFileNav(dir))
+async function navAndHighlight(dir) {
+  updateEditorSearchInfo(await doFileNav(dir))
   applySearchHighlight(document.getElementById('editor-search-input').value)
 }
 document.addEventListener('keydown', e => {
@@ -1607,26 +1763,44 @@ document.addEventListener('keydown', e => {
 let searchMatches = []
 let searchMatchIdx = -1
 
-function jumpToMatch() {
+function jumpToMatch(focusEditor) {
   if (!cmInstance || searchMatchIdx < 0) return
   const m = searchMatches[searchMatchIdx]
-  cmInstance.view.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
+  // 画面分割中は、カーソルがある方の画面（フォーカスがある画面）で移動する
+  const inst = (cmInstance2 && cmInstance2.view.hasFocus) ? cmInstance2 : cmInstance
+  if (focusEditor) {
+    // F3/Shift+F3 での移動：カーソルをヒットの最後の文字の右隣に置き（選択は作らない）、
+    // 検索ボックスではなくテキストエディタにフォーカスを移す。
+    // 現在ヒットの位置は点滅ハイライトで示される。
+    // scrollIntoView:true（既定）は「画面内に入る最小限」しかスクロールしないため、
+    // ヒットが画面の端（上端・下端）に来がちだった。scrollToPos('center')で、
+    // 文書の先頭・末尾付近でスクロールしきれない場合を除き、常に画面中央に来るようにする。
+    inst.view.dispatch({ selection: { anchor: m.to, head: m.to } })
+    inst.scrollToPos(m.from, 'center')
+    inst.focus()
+  } else {
+    // 検索ボックスで入力中：フォーカスは移さず、ヒットを画面内へスクロールするだけ
+    inst.scrollToPos(m.from, 'center')
+  }
 }
 
-// useRegex を省略すると Ctrl+F 検索バーのトグル（searchUseRegex）に従う。
-// クイック検索（Ctrl+W）からは false を明示的に渡して正規表現を使わない。
-function doFileQuery(query, useRegex) {
-  if (useRegex === undefined) useRegex = searchUseRegex
-  searchMatches = []; searchMatchIdx = -1
-  if (!query || !cmInstance) return { count: 0, current: 0 }
+// 現在の文書内容に対してマッチ位置を再計算する（編集後もズレないよう、移動の度に呼び直す）
+let lastSearchQuery = ''
+let lastSearchUseRegex = false
+// 「次のファイルを検索しますか？」で一度「はい」を選んだら、同じ検索語のまま
+// 次にファイルの端に達したときは確認せずに続けて検索する（検索語が変わるとリセットされる）
+let crossFileConfirmed = false
+function rebuildSearchMatches(query, useRegex) {
+  const matches = []
+  if (!query || !cmInstance) return matches
   const text = cmInstance.getValue()
   if (useRegex) {
     let re
-    try { re = new RegExp(query, 'gi') } catch (e) { return { count: 0, current: 0, error: true } }
+    try { re = new RegExp(query, 'gi') } catch (e) { return matches }
     let m
     while ((m = re.exec(text)) !== null) {
       if (m[0].length === 0) { re.lastIndex++; continue }  // 空マッチで無限ループ防止
-      searchMatches.push({ from: m.index, to: m.index + m[0].length })
+      matches.push({ from: m.index, to: m.index + m[0].length })
     }
   } else {
     const q = query.toLowerCase()
@@ -1635,19 +1809,158 @@ function doFileQuery(query, useRegex) {
     while (true) {
       const found = lower.indexOf(q, idx)
       if (found === -1) break
-      searchMatches.push({ from: found, to: found + query.length })
+      matches.push({ from: found, to: found + query.length })
       idx = found + query.length   // エディタ側のハイライト走査と一致させる（非重複）
     }
   }
-  if (searchMatches.length > 0) { searchMatchIdx = 0; jumpToMatch() }
+  return matches
+}
+
+// useRegex を省略すると Ctrl+F 検索バーのトグル（searchUseRegex）に従う。
+// クイック検索（Ctrl+W）からは false を明示的に渡して正規表現を使わない。
+// opts.jump を false にすると、ヒットしても自動でカーソル移動・選択をしない（クイック検索用）。
+function doFileQuery(query, useRegex, opts) {
+  if (useRegex === undefined) useRegex = searchUseRegex
+  const jump = !opts || opts.jump !== false
+  // 検索語が変わったら、「次のファイルを検索しますか？」の確認を次にまた出すようにする
+  if (query !== lastSearchQuery) crossFileConfirmed = false
+  lastSearchQuery = query || ''
+  lastSearchUseRegex = useRegex
+  searchMatches = rebuildSearchMatches(query, useRegex)
+  searchMatchIdx = searchMatches.length > 0 ? 0 : -1
+  // 検索バーで入力中の初回ヒットはフォーカスを移さずスクロールのみ（入力を続けられるように）
+  if (searchMatches.length > 0 && jump) jumpToMatch(false)
   return { count: searchMatches.length, current: searchMatches.length > 0 ? 1 : 0 }
 }
 
-function doFileNav(dir) {
-  if (searchMatches.length === 0) return { count: 0, current: 0 }
-  if (dir === 'prev') searchMatchIdx = (searchMatchIdx - 1 + searchMatches.length) % searchMatches.length
-  else searchMatchIdx = (searchMatchIdx + 1) % searchMatches.length
-  jumpToMatch()
+// 中ペインに表示されているファイル（フォルダを除く）を、いま画面に並んでいる順番のまま返す。
+// F3で「下にあるファイル」、Shift+F3で「上にあるファイル」に続けて検索するために使う。
+function getMidPaneFileOrder() {
+  return Array.from(document.querySelectorAll('#notes-list .note-item:not(.note-folder)'))
+    .map(el => ({ path: el.dataset.notePath, name: el.dataset.noteName }))
+    .filter(x => x.path)
+}
+
+// ファイルをエディタに開かずに中身だけ読んで、検索語がヒットするかどうかを調べる。
+// エディタに表示される内容（0行目＝ファイル名由来のタイトル行＋本文）と同じものを対象にする。
+async function noteHasMatch(note, query, useRegex) {
+  if (!query) return false
+  let body
+  try { body = await window.kami.readNote(note.path) } catch (e) { return false }
+  const titleText = isUntitledName(note.name) ? '' : displayNameFromFileName(note.name)
+  const text = titleText + '\n' + body
+  if (useRegex) {
+    let re
+    try { re = new RegExp(query, 'i') } catch (e) { return false }
+    return re.test(text)
+  }
+  return text.toLowerCase().includes(query.toLowerCase())
+}
+
+// 今のファイルの検索が端（最後 or 先頭）まで達したときに呼ぶ。
+// 確認は最初の1回だけ行い、「はい」なら中ペインの並び（F3なら下方向、Shift+F3なら
+// 上方向、円環として一番下/一番上で折り返す）に沿って、ヒットするファイルが
+// 見つかるまで（または元のファイルまで一周してしまうまで）中身だけを順に調べていく。
+// ヒットしないファイルはエディタに開かない（開いてから調べると、ヒットしないファイルまで
+// 一瞬エディタに表示されてしまい「全部のファイルが検索・表示されている」ように見えるため）。
+// ヒットが見つかったファイルだけを実際にエディタで開く。
+// 確認ダイアログは同じ検索語での最初の1回だけ（crossFileConfirmed）。
+// ユーザーが確認で「いいえ」を選んだ場合、または隣のファイルが無い場合は null を返す
+// （呼び出し側はこれまで通りファイル内で折り返す）。
+async function tryCrossFileSearch(dir) {
+  if (!activeNote || !lastSearchQuery) return null
+  const order = getMidPaneFileOrder()
+  if (order.length <= 1) return null
+  const curIdx = order.findIndex(x => x.path === activeNote.path)
+  if (curIdx < 0) return null
+  const firstIdx = dir === 'prev' ? (curIdx - 1 + order.length) % order.length : (curIdx + 1) % order.length
+  if (firstIdx === curIdx) return null   // 他にファイルが無い
+
+  if (!crossFileConfirmed) {
+    const msg = dir === 'prev'
+      ? 'このファイルの先頭まで検索しました。\n前のファイルを順に検索しますか？'
+      : 'このファイルの最後まで検索しました。\n次のファイルを順に検索しますか？'
+    // window.confirm はブロッキングでウィンドウのキーボードフォーカスを奪い、
+    // 検索後に入力できなくなる不具合の原因になるため、アプリ専用の確認モーダルを使う
+    if (!(await confirmModal(msg, '検索'))) return null
+    crossFileConfirmed = true   // 同じ検索語のままなら、以降は確認せずに続ける
+  }
+
+  let idx = firstIdx
+  while (true) {
+    const target = order[idx]
+    if (await noteHasMatch(target, lastSearchQuery, lastSearchUseRegex)) {
+      const folderPath = getCurrentFolderPath()
+      if (pendingNewNote && target.path !== pendingNewNote.path) {
+        await discardPendingNewNote()
+        if (folderPath) await loadNotes(folderPath)
+      }
+      await selectNote({ path: target.path, name: target.name })
+
+      // selectNote()（showEditor()）内で検索状態は一旦リセットされるため、
+      // 同じ検索語・同じオプションでこのファイルに対して検索をやり直す
+      searchMatches = rebuildSearchMatches(lastSearchQuery, lastSearchUseRegex)
+      if (searchMatches.length > 0) {
+        // 次方向へ進んでいるならそのファイルの先頭のヒットから、
+        // 前方向へ戻っているなら末尾のヒットから検索を続ける
+        searchMatchIdx = dir === 'prev' ? searchMatches.length - 1 : 0
+        applySearchHighlight(lastSearchQuery, lastSearchUseRegex)
+        jumpToMatch(true)
+        return { count: searchMatches.length, current: searchMatchIdx + 1 }
+      }
+      // noteHasMatch と rebuildSearchMatches の判定がズレる通常ありえないケースの保険。
+      // このファイルは開いたままにして、次のファイルの自動巡回は打ち切る
+      searchMatchIdx = -1
+      applySearchHighlight(lastSearchQuery, lastSearchUseRegex)
+      return { count: 0, current: 0 }
+    }
+
+    // このファイルにはヒットが無かったので、次（前）のファイルへ自動的に進む（開かない）
+    idx = dir === 'prev' ? (idx - 1 + order.length) % order.length : (idx + 1) % order.length
+    if (idx === curIdx) {
+      // 元のファイルまで一周してきてしまった＝他のファイルにはどこにもヒットが無かった。
+      // 今のファイルには（そもそも境界に達しただけで）まだヒットがあるので、
+      // null を返してこれまで通りファイル内で折り返す動作に委ねる
+      return null
+    }
+  }
+}
+
+// 移動する直前に文書内容からヒット位置を再計算してから移動する。
+// （編集でヒット位置がズレたまま古い座標へ移動してしまうバグの対策）
+async function doFileNav(dir) {
+  const prevFrom = (searchMatchIdx >= 0 && searchMatches[searchMatchIdx]) ? searchMatches[searchMatchIdx].from : -1
+  searchMatches = rebuildSearchMatches(lastSearchQuery, lastSearchUseRegex)
+
+  // wrapped = 今のファイル内でこれ以上ヒットが無く、端を超えて折り返す必要がある
+  let wrapped = false
+  let nextIdx = -1
+  if (searchMatches.length === 0) {
+    wrapped = true
+  } else if (prevFrom < 0) {
+    nextIdx = (dir === 'prev') ? searchMatches.length - 1 : 0
+  } else if (dir === 'prev') {
+    let idx = searchMatches.findIndex(m => m.from >= prevFrom)
+    if (idx < 0) idx = searchMatches.length
+    if (idx === 0) wrapped = true
+    else nextIdx = idx - 1
+  } else {
+    const idx = searchMatches.findIndex(m => m.from > prevFrom)
+    if (idx < 0) wrapped = true
+    else nextIdx = idx
+  }
+
+  if (wrapped) {
+    const crossed = await tryCrossFileSearch(dir)
+    if (crossed) return crossed
+    // 隣のファイルが無い、またはユーザーが断った場合は、これまで通りファイル内で折り返す
+    if (searchMatches.length === 0) { searchMatchIdx = -1; return { count: 0, current: 0 } }
+    nextIdx = (dir === 'prev') ? searchMatches.length - 1 : 0
+  }
+
+  searchMatchIdx = nextIdx
+  // F3/Shift+F3 での移動：カーソルをヒット末尾の右隣へ置き、テキストエディタにフォーカスを移す
+  jumpToMatch(true)
   return { count: searchMatches.length, current: searchMatchIdx + 1 }
 }
 
@@ -1663,7 +1976,7 @@ window.kami.onSearchRelay(async ({ id, channel, payload }) => {
   } else if (channel === 'file-query') {
     result = doFileQuery(payload.query)
   } else if (channel === 'file-nav') {
-    result = doFileNav(payload.dir)
+    result = await doFileNav(payload.dir)
   } else if (channel === 'open-note') {
     await openNoteFromSearch(payload)
     result = true

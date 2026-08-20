@@ -85,6 +85,7 @@
     .bc-item { cursor: pointer; padding: 1px 3px; border-radius: 3px; overflow: hidden; text-overflow: ellipsis; }
     .bc-item:not(.current):hover { background: #bfbbb4; color: #333; text-decoration: underline; }
     .bc-item.current { color: #1a1a18; font-weight: 600; cursor: default; }
+    .bc-item.drop-target { background: #378ADD33; outline: 1.5px dashed #378ADD; outline-offset: -2px; }
 
     /* 右ペイン：エディタ */
     .pane-editor { flex: 1; min-width: 0; min-height: 0; background: #b8b4ac; display: flex; flex-direction: column; overflow: hidden; }
@@ -225,7 +226,7 @@
     </div>
     <div class="notes-actions">
       <span class="notes-box-name" id="notes-box-name">箱を選んでください</span>
-      <button class="btn-new-note" id="btn-new-note" title="新規ファイル" style="display:none">＋</button>
+      <button class="btn-new-note" id="btn-refresh-icons" title="フォルダアイコンを更新" style="display:none">⟳</button>
     </div>
     <div class="notes-breadcrumb" id="notes-breadcrumb" style="display:none"></div>
     <div class="notes-list" id="notes-list"><div class="notes-empty">箱を選んでください</div></div>
