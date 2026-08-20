@@ -77,11 +77,9 @@ const searchHighlightField = StateField.define({
   provide: f => EditorView.decorations.from(f, v => v.deco),
 })
 
-function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appearance, onCtrlF, onCtrlN, showEditChars, wrapShortcuts, deleteShortcuts, scrollLines, untitledPlaceholder, splitToggleKey, splitMoveKey, searchKey, onSearchKey, onSplitToggle, onSplitMove, onUserChanges, onFocusChange, onEscape, onSelectionChange }) {
+function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appearance, onCtrlF, onCtrlN, showEditChars, wrapShortcuts, deleteShortcuts, scrollLines, untitledPlaceholder, splitToggleKey, splitMoveKey, searchKey, onSearchKey, onSplitToggle, onSplitMove, onFocusChange, onEscape, onSelectionChange }) {
   const showWS = !!showEditChars
   const untitledText = untitledPlaceholder || ''
-  let userChangesCb = onUserChanges || null   // 分割ビュー間の同期用（後から差し替え可能）
-  let applyingRemote = false                   // 相手ビューからの変更を適用中（エコー防止）
 
   // 選択範囲を記号で囲むショートカット
   const wrapKeymap = (wrapShortcuts || []).filter(w => w && w.cmKey).map(w => ({
@@ -348,15 +346,19 @@ function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appea
           // 選択範囲はハイライトの背景色より優先（ネイティブ選択が文字背景の上に描画される）
           '.cm-content ::selection': { background: selBg + ' !important', color: selColor + ' !important' },
           '.cm-line::selection':     { background: selBg + ' !important', color: selColor + ' !important' },
+          // IME変換中（未確定文字）は、変換中の文節をブラウザが内部的に「選択範囲」として
+          // 描画することがあり、上の ::selection 上書きが変換中だけ混ざって背景色が
+          // 微妙にちらつく原因になる。変換中はOS標準の選択色に戻して、ちらつきを防ぐ。
+          '&.cm-ime-composing .cm-content ::selection': { background: 'Highlight !important', color: 'HighlightText !important' },
+          '&.cm-ime-composing .cm-line::selection':     { background: 'Highlight !important', color: 'HighlightText !important' },
+        }),
+        EditorView.domEventHandlers({
+          compositionstart(_, view) { view.dom.classList.add('cm-ime-composing') },
+          compositionend(_, view) { view.dom.classList.remove('cm-ime-composing') },
         }),
         EditorView.updateListener.of(update => {
           if (update.focusChanged && onFocusChange) onFocusChange(update.view.hasFocus)
-          if (update.docChanged) {
-            // onChange は常に呼ぶ（相手ビューでの編集も保存・タイトル反映させるため）
-            if (onChange) onChange(update.state.doc.toString())
-            // ユーザー操作による変更だけ相手ビューへ伝播（適用中のエコーは除外）
-            if (!applyingRemote && userChangesCb) userChangesCb(update.changes)
-          }
+          if (update.docChanged && onChange) onChange(update.state.doc.toString())
           // クリック・矢印キーなどユーザー操作によるカーソル移動だけを通知する。
           // F3移動やジャンプ処理はプログラムからの選択変更（userEventが付かない）なので対象外。
           // これにより「検索ヒットの点滅」を、実際にユーザーがカーソルを動かしたときだけ止められる。
@@ -375,9 +377,6 @@ function createEditor({ parent, initialDoc, onChange, blockRules, hlRules, appea
     getValue: ()     => view.state.doc.toString(),
     setValue: (text) => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }),
     focus:    ()     => view.focus(),
-    // 分割ビュー同期：相手の変更（ChangeSet）を自分にも適用する（エコーしない）
-    applyRemote: (changes) => { applyingRemote = true; try { view.dispatch({ changes }) } finally { applyingRemote = false } },
-    setUserChanges: (fn) => { userChangesCb = fn || null },
     // 検索ヒットのハイライトを設定（query 空でクリア）。
     // opts: { bg, fg, selBg, selColor, curFrom } 現在ヒット(curFrom)は選択範囲の色にする。
     setSearchHighlight: (query, opts) => {
